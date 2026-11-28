@@ -5,5 +5,10 @@
   <!-- Dictation: the hardened runtime gives a signed app the microphone only with this. -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
+  <!-- Wasmtime (extensions' code, WASM grammars) makes the code it compiles
+       executable with mprotect, not MAP_JIT: without this the hardened
+       runtime kills Kuana the first time it runs any (allow-jit isn't enough). -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
 </dict>
 </plist>
