@@ -37,17 +37,21 @@ Everything Kuana does, in one list. Each area has its own page with the details.
   colors, mutable variables underlined; see [Semantic highlighting](editing.md#semantic-highlighting)), highlighted
   uses of the symbol at the caret, Go to Symbol across the project, Rename and context actions
   (quick fixes and refactorings); see [Language servers](languages.md#language-servers)
-- Edit predictions from GitHub Copilot, off until you choose it: code suggested after the caret as
-  dimmed ghost text (several lines too), accepted with Tab; install and sign in from the status bar;
-  see [Edit predictions](editing.md#edit-predictions)
+- Edit predictions from GitHub Copilot or your own AI model, off until you choose one: code
+  suggested after the caret as dimmed ghost text (several lines too), accepted with Tab; Copilot
+  installs and signs in from the status bar; see [Edit predictions](editing.md#edit-predictions)
 - AI, off until you choose a model or start an agent ([AI](ai.md)): agent sessions in tabs beside the
   code with Kuana's own agent or ACP agents from the registry (Claude, Codex, Gemini CLI, GitHub
   Copilot…), each step shown with its diff or output, permissions asked, changes reviewed and
-  rejected per session, `@` file mentions, sessions kept and continued after a restart; Inline
-  Assist (a selection rewritten as asked, reviewed as a diff; SQL written for your database's
-  tables), commit messages written from the diff in the repository's style, merge conflicts
-  resolved by the model, MCP servers as tools; Claude Code and Gemini CLI in the terminal connect
-  to Kuana and propose edits as diffs
+  rejected per session, checkpoints to put files back to any message, `@` file mentions, dropped
+  files and pasted pictures, earlier prompts with ↑, a Git worktree of its own per session if you
+  like, system notifications when one finishes or needs you, the computer kept awake while one
+  works, sessions kept and continued after a restart; dictation (speak a prompt instead of typing
+  it); Inline Assist (a selection rewritten as asked, reviewed as a diff; SQL written for your
+  database's tables), tab completion from your own model, commit messages written from the diff in
+  the repository's style, merge conflicts resolved by the model, MCP servers as tools, files an
+  `.aiignore` names kept away; Claude Code (local or remote) and Gemini CLI in the terminal connect
+  to Kuana, see your selection and propose edits as diffs
 - Inlay hints from the language server (types, parameter names), rulers, visible whitespace,
   control characters shown as dim symbols (␌ for a form feed, ␛, NEL, LS for U+2028),
   column (box) selection with Alt+drag, sort/reverse/de-duplicate lines and case conversions

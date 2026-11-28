@@ -1,7 +1,8 @@
 # AI
 
-Kuana's AI features are opt-in: nothing is sent anywhere until you choose a model provider or
-start an agent.
+Kuana's AI features are opt-in: none of your code is sent anywhere until you choose a model
+provider or start an agent. (Kuana does read the public list of agents to install once a day; see
+[Privacy](install.md#privacy).)
 
 - [Agent sessions](#agent-sessions): coding agents (Kuana's own, Claude, Codex, Gemini CLI, GitHub
   Copilot and more) work in your project in a tab beside the code. You watch, allow what they ask
@@ -18,7 +19,7 @@ start an agent.
 ## Choosing a model
 
 **Settings → AI** (or **AI Settings…** in an agent menu) sets the model that Kuana Agent, Inline
-Assist, commit messages and conflict resolution run on:
+Assist, tab completion, commit messages and conflict resolution run on:
 
 - **Provider**: Anthropic, OpenAI, OpenRouter, Google Gemini, Mistral, DeepSeek, xAI, Groq,
   Ollama or LM Studio (both on your machine, no key), or a custom OpenAI-compatible server.
@@ -141,8 +142,9 @@ project brings its session tabs back. Clicking a saved session in the Agents vie
 An agent that can (Kuana Agent, Claude, others) continues the same conversation; one that can't
 starts afresh, and the session says so.
 
-Closing a project or its window stops its sessions (they're saved). Agents work in local projects;
-in a [remote project](remote.md), run them in Kuana's terminal there.
+Closing a project or its window stops its sessions (they're saved). Agent sessions work in local
+projects; in a [remote project](remote.md), run an agent in Kuana's terminal there. Claude Code
+run there still [connects to Kuana](editing.md#claude-code).
 
 ### Kuana Agent
 
@@ -278,6 +280,7 @@ doesn't start is noted in the session's thinking. Settings → AI → Tools list
 | Send / new line / stop (in a session's composer) | ↩ / ⇧↩ / ⎋ | Enter / Shift+Enter / Esc |
 | Pick an @ or / suggestion / take it / hide the list (in the composer) | ↑↓ / ⇥ / ⎋ | ↑↓ / Tab / Esc |
 | Earlier prompts (in an empty composer) | ↑ / ↓ | ↑ / ↓ |
+| Accept / dismiss / ask for a tab completion | ⇥ / ⎋ / ⌥\\ | Tab / Esc / Alt+\\ |
 | Dictate / stop (in a session's composer) / take it back | ⌥⌘V / ⌥⌘V / ⎋ | Ctrl+Alt+V / Ctrl+Alt+V / Esc |
 
 Explain with Agent, Fix with Agent and Write Commit Message with AI are in Find Action and the
@@ -286,8 +289,9 @@ menus.
 ## Privacy
 
 Kuana sends your code only where you chose: to your model provider when you use Kuana Agent,
-Inline Assist, commit messages or conflict resolution, and to the agents you start, which talk to
-their own services. Keys stay in the keychain. Agents run on your machine as your user, so the
+Inline Assist, tab completion, commit messages or conflict resolution, and to the agents you start,
+which talk to their own services. Claude Code and Gemini CLI reach Kuana over a connection on your
+own machine; what they send on goes through them. Keys stay in the keychain. Agents run on your machine as your user, so the
 permissions they ask for matter: Kuana Agent asks before edits and commands unless you allow them.
 In [Restricted Mode](settings.md#project-trust), Kuana Agent works as in any project; external
 agents are your own programs and run as you start them.

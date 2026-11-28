@@ -162,8 +162,8 @@ reconnects).
 Nothing goes anywhere through Kuana: the connection is on your machine (a local port, with a lock
 file in `~/.claude/ide` holding its key; for a remote project, a port and a lock file on that
 machine, which go when the window closes or disconnects). It's on once Claude Code has run on the
-machine the project is on; Settings → Editor → Claude Code (`"claude_code_integration": false`)
-turns it off.
+machine the project is on; Settings → AI → Terminal agents → **Connect to Claude Code**
+(`"claude_code_integration": false`) turns it off.
 
 ## Gemini CLI
 
@@ -185,8 +185,8 @@ open in two windows, a `gemini` in a window's terminal connects to that window.
 Nothing goes anywhere through Kuana: the connection is on your machine (a local port, with a
 discovery file in the temp folder's `gemini-ide-<your user id>` holding its key). It's on once
 Gemini CLI has run on your machine (`~/.gemini` exists), for local projects (not
-[remote ones](remote.md)); Settings → Editor → Gemini CLI (`"gemini_cli_integration": false`) turns
-it off.
+[remote ones](remote.md)); Settings → AI → Terminal agents → **Connect to Gemini CLI**
+(`"gemini_cli_integration": false`) turns it off.
 
 ## Multibuffers
 

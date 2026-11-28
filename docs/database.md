@@ -116,6 +116,9 @@ The file's connection is shown in the status bar; click it to choose another. An
 view, else the only one connected, else your only connection. If that connection needs its
 password, Kuana asks for it, then runs what you asked for.
 
+[Inline Assist](ai.md#inline-assist) in a SQL file writes SQL for the connection's database, told
+the tables, views and columns the Database view has read.
+
 Results show in the **Database** panel at the bottom:
 
 - Each query gets a **Result** tab: a grid with up to 1000 rows that scrolls both ways. NULLs show as

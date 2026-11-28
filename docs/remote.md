@@ -79,7 +79,9 @@ happen inside the distribution, with its own tools.
   asked in Kuana.
 - [Claude Code](editing.md#claude-code) run there (in Kuana's terminal, or in the project's folder
   in any terminal there) connects to the window through the connection: it sees your selection,
-  reads Kuana's problems and proposes its edits as diffs here.
+  reads Kuana's problems and proposes its edits as diffs here. [Agent sessions](ai.md#agent-sessions)
+  and Gemini CLI's connection work in local projects only so far; run an agent in Kuana's terminal
+  there.
 
 ## Ports
 

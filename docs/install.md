@@ -116,6 +116,16 @@ to Kuana's developers. It connects to other services only for these:
   Go's module proxy), and the WebAssembly toolchain for extension grammars after asking.
 - **GitHub Copilot:** only when you turn it on and sign in; it then sends your code to GitHub
   under GitHub's terms.
+- **AI:** only once you choose a model provider (Settings → AI) or start an agent. Kuana Agent,
+  Inline Assist, tab completion, commit messages and conflict resolution send the code they work on
+  to the provider you chose, with your key; agents you start talk to their own services. Installing
+  an agent downloads it (from npm, the release its registry entry names, or through `uv`).
+- **Agent registry:** the list of agents to install, read from the
+  [ACP registry](https://agentclientprotocol.com) at most once a day; nothing about you or your code
+  goes with it.
+- **Dictation:** only while the mic is lit. macOS turns speech into text on the Mac where your
+  language allows, else on Apple's servers; Windows uses its online speech recognition; on Linux the
+  recording goes to the transcription service you set.
 - **Git:** fetches, pulls and pushes to the remotes your repositories name, and fetches in the
   background in trusted projects (`auto_fetch: false` turns this off).
 - **Crash reports:** after a crash Kuana offers to open a prefilled GitHub issue in your browser;

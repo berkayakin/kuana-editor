@@ -2,8 +2,9 @@
 
 Kuana is a Cargo workspace: the app (`src/`, one binary built on [GPUI](https://www.gpui.rs)),
 `crates/kuana-core` (the part without GPUI: files and programs on either machine, search, file
-watching, the remote protocol) and `crates/kuana-server` (the small headless server that remote
-development runs on the other machine). The app's root view is
+watching, the remote protocol), `crates/kuana-os` (what the app asks of the operating system:
+keeping the computer awake, notifications, speech recognition) and `crates/kuana-server` (the
+small headless server that remote development runs on the other machine). The app's root view is
 `Workspace`; every open file is an `Editor` showing a `Document` (a `ropey` rope with undo
 history, a tree-sitter syntax tree and diagnostics). The editor is a custom GPUI element that
 shapes and paints only the lines on screen; parsing, linting, Git, search and language servers
@@ -28,6 +29,20 @@ bindings, colors, icons) are in the [contributing guide](../CONTRIBUTING.md).
 - `src/lsp/copilot.rs`, `src/editor/prediction.rs`, `src/workspace/copilot.rs` — edit predictions
   from GitHub Copilot: its language server beside a file's own, sign-in, the ghost text and the
   status bar item
+- `src/ai.rs`, `src/ai/` — model providers (Anthropic's API and OpenAI-compatible ones), streaming,
+  keys in the keychain, the one-shot tasks (Inline Assist, commit messages, conflicts, tab
+  completion), `.aiignore` and transcription for dictation
+- `src/acp.rs`, `src/acp/` — the Agent Client Protocol's client side: talking to an agent, the
+  ACP registry and installing agents
+- `src/agents.rs`, `src/agents/`, `src/workspace/agents.rs` — agent sessions: a session and its
+  transcript, checkpoints, worktrees, saved history, Kuana's own agent, MCP servers, the session
+  tab and the Agents view, and the workspace's side (files read and written for agents)
+- `src/workspace/inline_assist.rs`, `src/workspace/commit_draft.rs` — Inline Assist and AI-written
+  commit messages
+- `src/agent_ide.rs`, `src/claude_ide.rs`, `src/gemini_ide.rs` — the connections Claude Code (`/ide`)
+  and Gemini CLI (its IDE companion protocol) make to Kuana from a terminal
+- `src/dictation.rs` — dictation into a text field, on `kuana-os`'s speech recognition or a
+  transcription service
 - `src/results_panel.rs` — the Find panel: results as trees in tabs (usages, hierarchies, test
   runs, Local History), with children that can load as they open
 - `src/hierarchy.rs` — Call and Type Hierarchy from the language server, for the Find panel

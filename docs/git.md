@@ -23,7 +23,7 @@ background fetch never does, and stays quiet instead.
   number of changes): the branch with fetch, pull and push at the top, then staged changes,
   unstaged changes and **Unversioned Files** (new files Git doesn't track), with stage, unstage,
   open and roll back on hover (what a rollback throws away is kept in
-  [Local History](editing.md#local-history)); click a file for its diff, which opens in a tab of the current pane like the file itself. Write a message and press ⌘↩ to commit
+  [Local History](editing.md#local-history)); click a file for its diff, which opens in a tab of the current pane like the file itself. Write a message (or let the box's ✦ [write it with your AI model](ai.md#commit-messages)) and press ⌘↩ to commit
   (with nothing staged, **Commit All** takes every change to tracked files), or use **Commit &
   Push**. Unversioned files go into a commit only when you check them, as in JetBrains: each has
   a checkbox, unchecked to start with, and the section's heading checks or clears them all.
@@ -70,7 +70,8 @@ background fetch never does, and stays quiet instead.
   project window stays usable: yours on the left, theirs on the right and the result between them, scrolling
   together line by line, with what each side changed from the common version marked in its
   gutter. The result is the file itself, editable as in its tab and with the same undo; the
-  header steps through the conflicts left (↑ / ↓), resolves the simple ones, takes **Accept
+  header steps through the conflicts left (↑ / ↓), resolves the simple ones, asks your AI model
+  about the rest (**Resolve with AI**, see [AI](ai.md#resolving-conflicts)), takes **Accept
   Yours** / **Accept Theirs** for the whole file, and **Apply** saves it and marks it resolved
   (Escape or Cancel closes it; edits stay in the file's tab).
   Conflicted files also open in the editor, where each conflict is tinted

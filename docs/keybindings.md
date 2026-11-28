@@ -50,6 +50,7 @@ The table below is the JetBrains keymap.
 | [Agents view](ai.md#agent-sessions) / new agent session / Ask Agent (every keymap) | ⌥⌘A / ⌥⌘N / ⌥⌘I | Alt+Shift+Y / Alt+Shift+N / Alt+Shift+K |
 | [Inline Assist](ai.md#inline-assist) (every keymap) | ⌃↩ | Alt+Shift+I |
 | Accept / reject a proposed change (in its diff tab) | ⌘↩ / ⌘⌫ | Ctrl+Enter / Ctrl+Backspace |
+| [Dictate](ai.md#dictation) / stop (in an agent's composer; elsewhere Edit → Dictate) | ⌥⌘V | Ctrl+Alt+V |
 | Open the file at the caret (in a multibuffer's excerpt) | F4 | F4 |
 | Go to bookmark 0–9 | ⌃0–⌃9 | Ctrl+0–Ctrl+9 |
 | Attach to Process… | ⌥⇧F5 | Ctrl+Alt+F5 |
@@ -78,8 +79,8 @@ The table below is the JetBrains keymap.
 | Collapse / expand (fold) | ⌘- / ⌘= | Ctrl+- / Ctrl+= |
 | Collapse all / expand all | ⌘⇧- / ⌘⇧= | Ctrl+Shift+- / Ctrl+Shift+= |
 | Basic completion | ⌃Space | Ctrl+Space |
-| Accept / dismiss an edit prediction (Copilot's ghost text) | ⇥ / ⎋ | Tab / Esc |
-| Ask Copilot for a suggestion at the caret | ⌥\\ | Alt+\\ |
+| Accept / dismiss an edit prediction (Copilot's or your model's ghost text) | ⇥ / ⎋ | Tab / Esc |
+| Ask for an edit prediction at the caret | ⌥\\ | Alt+\\ |
 | Go to Declaration (on the declaration itself: its usages) | ⌘B or ⌘-click | Ctrl+B or Ctrl+click |
 | Go to Implementation | ⌥⌘B | Ctrl+Alt+B |
 | Go to Type Definition | ⌃⇧B | Ctrl+Shift+B |
