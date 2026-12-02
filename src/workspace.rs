@@ -845,14 +845,14 @@ const TAB_OVERFLOW_WIDTH: f32 = 48.0;
 /// without aiming (an icon-only tab is `TAB_ICON_WIDTH`). ⌥-dragging the strip
 /// moves the window from anywhere on it (`Pane::render_tab_bar`).
 const TAB_DRAG_ROOM: f32 = 88.0;
-/// A tab's padding, icon, gaps and close button, around its name.
-const TAB_CHROME: f32 = 63.0;
-/// The error dot and its gap, when the file has errors.
-const TAB_ERROR_DOT: f32 = 12.0;
-/// A compact tab's padding, icon and gap: no close button (see `TabSlot::Compact`).
-const TAB_COMPACT_CHROME: f32 = 39.0;
-/// Narrower than this, a compact tab couldn't show a character and "…": icon only.
-const TAB_COMPACT_MIN: f32 = 54.0;
+/// A tab's padding, icon and gap, around its name. Nothing else takes room:
+/// the close button is laid over the name's end on hover (`tab_close`), the
+/// unsaved mark sits on the icon, errors underline the name.
+const TAB_CHROME: f32 = 45.0;
+/// A pinned tab's pin (it unpins) and its gap, after the name.
+const TAB_PIN: f32 = 21.0;
+/// Narrower than this, a tab couldn't show a character and "…": icon only.
+const TAB_COMPACT_MIN: f32 = 60.0;
 
 
 
@@ -2010,6 +2010,7 @@ impl Workspace {
     /// pane told during the workspace's render wouldn't be redrawn.
     fn sync_panes(&mut self, cx: &mut Context<Self>) {
         let panes = self.center.panes();
+        let (git_paths, git_ignored) = self.all_git_paths(cx);
         for pane in &panes {
             let active = *pane == self.active_pane;
             // Under a title bar row, no pane's strip is along the window's top.
@@ -2026,7 +2027,10 @@ impl Workspace {
                 left: (at_top && self.center.at_left(pane)).then(|| self.editor_left(cx)),
                 menu_open: self.context_menu.is_some(),
             };
-            pane.update(cx, |p, cx| p.set_chrome(chrome, cx));
+            pane.update(cx, |p, cx| {
+                p.set_chrome(chrome, cx);
+                p.set_git(git_paths.clone(), git_ignored.clone(), cx);
+            });
         }
     }
 }
@@ -2169,13 +2173,16 @@ mod tests {
         assert_eq!(fit_tabs(&[300., 300., 300.], 1, 600.), vec![Fixed(200.), Fixed(200.), Fixed(200.)]);
         assert_eq!(fit_tabs(&[80., 300., 250.], 0, 500.), vec![Natural, Fixed(210.), Fixed(210.)]);
         assert_eq!(fit_tabs(&[80., 300., 150.], 0, 500.), vec![Natural, Fixed(270.), Natural]);
-        // Crowded: the current tab keeps its name, the others drop their close
-        // buttons and keep what they can of theirs.
+        // Crowded: the current tab keeps its name, the others keep what they
+        // can of theirs.
         let slots = fit_tabs(&[150.; 6], 2, 500.);
         assert_eq!(slots[2], Fixed(TAB_ACTIVE_MIN));
-        assert!(slots.iter().enumerate().all(|(i, s)| i == 2 || *s == Compact(72.)));
+        assert!(slots.iter().enumerate().all(|(i, s)| i == 2 || *s == Fixed(72.)));
         // A short name stays whole there.
-        assert_eq!(fit_tabs(&[90., 150., 150., 150.], 3, 360.)[0], Compact(66.));
+        assert_eq!(
+            fit_tabs(&[40., 150., 150., 150., 150.], 4, 400.),
+            vec![Natural, Fixed(73.), Fixed(73.), Fixed(73.), Fixed(TAB_ACTIVE_MIN)]
+        );
         // Not even ~3 characters: icons.
         let slots = fit_tabs(&[150.; 8], 2, 450.);
         assert!(slots.iter().enumerate().all(|(i, s)| i == 2 || matches!(s, Icon(_))));
@@ -2187,7 +2194,7 @@ mod tests {
         let widths: f32 = slots
             .iter()
             .map(|s| match s {
-                Fixed(w) | Compact(w) | Icon(w) => *w,
+                Fixed(w) | Icon(w) => *w,
                 _ => 0.,
             })
             .sum();
@@ -2196,7 +2203,7 @@ mod tests {
         // the menu, and gets all of it (enough for the start of its name).
         let slots = fit_tabs(&[88.; 7], 6, 209.);
         assert_eq!(slots[6], Fixed(88.));
-        assert_eq!(slots[5], Compact(64.));
+        assert_eq!(slots[5], Fixed(73.));
         assert_eq!(slots.iter().filter(|s| **s == Hidden).count(), 5);
         // A strip narrower than the current tab's least and the menu: the
         // current tab narrows so both still fit (a narrow window's pane).

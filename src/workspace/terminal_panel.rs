@@ -262,7 +262,6 @@ impl TerminalPanel {
             let separator = !is_active && visible.get(pos + 1).is_some_and(|&n| n != active);
             let after_active = pos > 0 && visible[pos - 1] == active;
             let icon_only = matches!(slot, TabSlot::Icon(_));
-            let compact = matches!(slot, TabSlot::Compact(_));
             let hover_group = SharedString::from(format!("terminal-tab-{g}-{ix}"));
             let (for_close, for_middle, for_menu) = (terminal.clone(), terminal.clone(), terminal.clone());
             let label = tab_label(&names[ix], slot, naturals[ix], name_widths[ix]);
@@ -278,7 +277,7 @@ impl TerminalPanel {
                 .h_full()
                 .cursor_pointer();
             tab_slot_width(tab_shape(tab, is_active, after_active, separator, hover_group.clone(), edge, &theme), slot, naturals[ix])
-                .when(icon_only || compact, |el| {
+                .when(icon_only || label != names[ix], |el| {
                     let name = names[ix].clone();
                     el.tooltip(move |_, cx| tooltip_view(name.clone(), cx))
                 })
@@ -314,25 +313,16 @@ impl TerminalPanel {
                             .child(label),
                     )
                 })
-                .when(!icon_only && !compact, |el| {
-                    el.child(
-                        div()
-                            .id(SharedString::from(format!("close-terminal-{g}-{ix}")))
-                            .size(px(18.))
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .when(!is_active, |el| el.invisible())
-                            .group_hover(hover_group.clone(), |s| s.visible())
-                            .hover_bg(theme.active)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.emit(TerminalPanelEvent::Close(for_close.clone()));
-                            }))
-                            .child(icon_el(Icon::X, px(13.), theme.text_muted.into())),
-                    )
+                .when(!icon_only, |el| {
+                    el.child(tab_close(
+                        hover_group.clone(),
+                        is_active,
+                        &theme,
+                        div().id(SharedString::from(format!("close-terminal-{g}-{ix}"))).on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(TerminalPanelEvent::Close(for_close.clone()));
+                        })),
+                    ))
                 })
                 .into_any_element()
         });

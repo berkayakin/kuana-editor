@@ -9,9 +9,6 @@ pub(super) enum TabSlot {
     Natural,
     /// This wide, the name shortened to fit.
     Fixed(f32),
-    /// This wide, the icon and as much of the name as fits, without the
-    /// close button (it still closes with a middle click or its menu).
-    Compact(f32),
     /// This wide, just the icon.
     Icon(f32),
     /// In the overflow menu.
@@ -39,19 +36,16 @@ pub(super) fn fit_tabs(naturals: &[f32], active: usize, available: f32) -> Vec<T
     let active_width = naturals[active].clamp(TAB_ICON_WIDTH, TAB_ACTIVE_MIN).min((available - menu).max(TAB_ICON_WIDTH)).floor();
     let others = (n - 1) as f32;
     let mut slots = vec![TabSlot::Hidden; n];
-    // Too narrow for a name beside the close button, it's its icon alone (it
-    // still closes with a middle click or its menu); they'd overlap otherwise.
+    // Too narrow for a character of its name, it's its icon alone.
     slots[active] = if active_width < TAB_COMPACT_MIN { TabSlot::Icon(active_width) } else { TabSlot::Fixed(active_width) };
-    // The others drop their close buttons and share what's left the same way,
-    // keeping as much of their names as fits.
-    let compact: Vec<f32> =
-        (0..n).filter(|&i| i != active).map(|i| naturals[i] - (TAB_CHROME - TAB_COMPACT_CHROME)).collect();
-    let compact_limit = shared_limit(&compact, available - active_width);
-    if n > 1 && compact_limit >= TAB_COMPACT_MIN {
+    // The others share what's left the same way, keeping as much of their
+    // names as fits.
+    let others_want: Vec<f32> = (0..n).filter(|&i| i != active).map(|i| naturals[i]).collect();
+    let others_limit = shared_limit(&others_want, available - active_width);
+    if n > 1 && others_limit >= TAB_COMPACT_MIN {
         for (ix, slot) in slots.iter_mut().enumerate() {
             if ix != active {
-                let wanted = naturals[ix] - (TAB_CHROME - TAB_COMPACT_CHROME);
-                *slot = TabSlot::Compact(wanted.min(compact_limit).floor());
+                *slot = if naturals[ix] <= others_limit { TabSlot::Natural } else { TabSlot::Fixed(others_limit) };
             }
         }
         return slots;
@@ -75,8 +69,13 @@ pub(super) fn fit_tabs(naturals: &[f32], active: usize, available: f32) -> Vec<T
     for distance in 1..n {
         for ix in [active.checked_sub(distance), Some(active + distance)].into_iter().flatten() {
             if ix < n && shown < room {
-                let wanted = naturals[ix] - (TAB_CHROME - TAB_COMPACT_CHROME);
-                slots[ix] = if width >= TAB_COMPACT_MIN { TabSlot::Compact(width.min(wanted).floor()) } else { TabSlot::Icon(width) };
+                slots[ix] = if naturals[ix] <= width {
+                    TabSlot::Natural
+                } else if width >= TAB_COMPACT_MIN {
+                    TabSlot::Fixed(width)
+                } else {
+                    TabSlot::Icon(width)
+                };
                 shown += 1;
             }
         }
@@ -126,9 +125,6 @@ pub(super) fn tab_label(name: &str, slot: TabSlot, natural: f32, (text, len): (f
     let per_char = text / len as f32;
     match slot {
         TabSlot::Fixed(w) if w < natural => ellipsize(name, ((w - (natural - text)) / per_char).max(1.) as usize),
-        TabSlot::Compact(w) if w - TAB_COMPACT_CHROME < text => {
-            ellipsize(name, ((w - TAB_COMPACT_CHROME) / per_char).max(1.) as usize)
-        }
         _ => name.to_string(),
     }
 }
@@ -137,8 +133,8 @@ pub(super) fn tab_label(name: &str, slot: TabSlot, natural: f32, (text, len): (f
 /// A tab's width and padding for its slot.
 pub(super) fn tab_slot_width(el: Stateful<gpui::Div>, slot: TabSlot, natural: f32) -> Stateful<gpui::Div> {
     match slot {
-        TabSlot::Natural => el.w(px(natural)).pl_3().pr_1p5(),
-        TabSlot::Fixed(w) | TabSlot::Compact(w) => el.w(px(w)).pl_3().pr_1p5(),
+        TabSlot::Natural => el.w(px(natural)).px_3(),
+        TabSlot::Fixed(w) => el.w(px(w)).px_3(),
         TabSlot::Icon(w) => el.w(px(w)).justify_center(),
         TabSlot::Hidden => el,
     }
@@ -272,7 +268,7 @@ pub(super) fn tab_shape(
             .right(px(-TAB_FOOT)),
         );
     }
-    let hover_fill = Hsla::from(theme.panel).blend(Hsla::from(theme.text).alpha(0.07));
+    let hover_fill = tab_hover_fill(theme);
     el.child(
         div()
             .absolute()
@@ -324,6 +320,79 @@ pub(super) fn tab_shape(
 }
 
 
+/// An inactive tab's fill under the pointer (Modern and Classic alike).
+pub(super) fn tab_hover_fill(theme: &Theme) -> Hsla {
+    Hsla::from(theme.panel).blend(Hsla::from(theme.text).alpha(0.07))
+}
+
+
+/// A tab's close button, laid over the end of its name while the pointer is
+/// over the tab (`group`), so no tab keeps room for it: a short fade in the
+/// tab's fill there (the island's for the current tab), then the button on
+/// that fill, so the name doesn't look cut off under it. Shown whole at once,
+/// not faded in: a see-through button over the name is hard to make out.
+pub(super) fn tab_close(group: SharedString, active: bool, theme: &Theme, button: Stateful<gpui::Div>) -> gpui::Div {
+    let fill: Hsla = if active { theme.background.into() } else { tab_hover_fill(theme) };
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        // The ✕ as far from the tab's right edge as the icon is from its left.
+        .right(px(9.))
+        .flex()
+        .items_center()
+        .invisible()
+        .group_hover(group, |s| s.visible())
+        .when(theme.gradients, |el| {
+            el.child(div().w(px(14.)).h(px(18.)).bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(fill.alpha(0.), 0.),
+                gpui::linear_color_stop(fill, 1.),
+            )))
+        })
+        .child(
+            button
+                .flex_shrink_0()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                // `active` is see-through: on the fill, so the name under the
+                // button doesn't show through it.
+                .hover_fill(fill, fill.blend(theme.active.into()))
+                .child(icon_el(Icon::X, px(13.), theme.text.into())),
+        )
+}
+
+
+/// A tab's icon with its unsaved mark: a dot on the icon's corner, ringed in
+/// the tab's fill so it stands apart from the icon under it.
+///
+/// Two filled circles, not one with a border: GPUI antialiases a rounded
+/// quad's fill and its border apart, and the fill showed past the ring.
+pub(super) fn tab_icon(icon: AnyElement, dirty: bool, active: bool, group: SharedString, theme: &Theme) -> gpui::Div {
+    let ring: Hsla = if active { theme.background.into() } else { theme.panel.into() };
+    div().relative().flex_shrink_0().flex().items_center().child(icon).when(dirty, |el| {
+        el.child(
+            div()
+                .absolute()
+                .top(px(-3.))
+                .right(px(-3.))
+                .size(px(10.))
+                .rounded_full()
+                .bg(ring)
+                // An inactive tab's fill changes under the pointer; the ring follows.
+                .when(!active, |el| el.group_hover(group, |s| s.bg(tab_hover_fill(theme))))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().size(px(6.)).rounded_full().bg(theme.accent)),
+        )
+    })
+}
+
+
 /// A Classic tab: as tall as its strip, a line after it; the current one
 /// island-colored down over the strip's bottom line (`tab_room`), so it opens
 /// onto its area; the others on the chrome, filled on hover.
@@ -332,7 +401,7 @@ fn classic_tab_shape(el: Stateful<gpui::Div>, active: bool, theme: &Theme) -> St
     let el = if active {
         el.child(fill.bottom_0().bg(theme.background))
     } else {
-        let hover_fill = Hsla::from(theme.panel).blend(Hsla::from(theme.text).alpha(0.07));
+        let hover_fill = tab_hover_fill(theme);
         // Above the strip's bottom line.
         el.child(fill.bottom(px(1.)).bg(hover_fill).with_hover_transition("tab-hover", transition::FOCUS, |el, t| el.opacity(t)))
     };

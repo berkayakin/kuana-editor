@@ -9,6 +9,7 @@
 //! that pane, not the other panes' strips and breadcrumbs.
 
 use super::*;
+use crate::git_panel::change_color;
 
 /// What a pane asks of the workspace.
 pub(super) enum PaneEvent {
@@ -101,6 +102,9 @@ pub(super) struct Pane {
     file_drop: bool,
     /// A tab is dragged over the pane's content, and where it would land.
     tab_drop: Option<DropZone>,
+    /// Git's changed and ignored paths, which color tab names as the tree does.
+    git: Arc<HashMap<PathBuf, git::Change>>,
+    git_ignored: Arc<HashSet<PathBuf>>,
 }
 
 impl Pane {
@@ -115,6 +119,8 @@ impl Pane {
             bounds: Default::default(),
             file_drop: false,
             tab_drop: None,
+            git: Arc::default(),
+            git_ignored: Arc::default(),
         }
     }
 
@@ -233,6 +239,23 @@ impl Pane {
         }
     }
 
+    /// Git's paths for the tab names' colors; redrawn only for new ones.
+    pub(super) fn set_git(&mut self, git: Arc<HashMap<PathBuf, git::Change>>, ignored: Arc<HashSet<PathBuf>>, cx: &mut Context<Self>) {
+        if !Arc::ptr_eq(&self.git, &git) || !Arc::ptr_eq(&self.git_ignored, &ignored) {
+            (self.git, self.git_ignored) = (git, ignored);
+            cx.notify();
+        }
+    }
+
+    /// The Git change of a tab's file, or whether Git ignores it (a folder
+    /// it's in, too).
+    fn git_look(&self, path: Option<&Path>) -> (Option<git::Change>, bool) {
+        let Some(path) = path else { return (None, false) };
+        let change = self.git.get(path).copied();
+        let ignored = change.is_none() && !self.git_ignored.is_empty() && path.ancestors().any(|p| self.git_ignored.contains(p));
+        (change, ignored)
+    }
+
     pub(super) fn set_file_drop(&mut self, over: bool, cx: &mut Context<Self>) {
         if self.file_drop != over {
             self.file_drop = over;
@@ -294,10 +317,11 @@ impl Pane {
             self.tabs.iter().map(|t| self.looks.get(&t.entity_id()).cloned().unwrap_or_else(|| t.look(cx))).collect();
         let names: Vec<String> = looks.iter().map(|l| l.title.clone()).collect();
         let name_widths = measure_tab_names(&names, window, &theme);
-        let naturals: Vec<f32> = looks
+        let naturals: Vec<f32> = self
+            .tabs
             .iter()
             .zip(&name_widths)
-            .map(|(look, (w, _))| (TAB_CHROME + w + if look.errors { TAB_ERROR_DOT } else { 0. }).ceil())
+            .map(|(tab, (w, _))| (TAB_CHROME + w + if self.pinned.contains(&tab.entity_id()) { TAB_PIN } else { 0. }).ceil())
             .collect();
         // The strip's ends: clear of an island's corners, and of the title
         // bar's lead and trail when they sit over it.
@@ -363,7 +387,6 @@ impl Pane {
                 let separator = !active && next.is_some_and(|n| n != self.active);
                 let after_active = pos > 0 && visible[pos - 1] == self.active;
                 let icon_only = matches!(slot, TabSlot::Icon(_));
-                let compact = matches!(slot, TabSlot::Compact(_));
                 let pinned = self.pinned.contains(&item.entity_id());
                 let (dirty, errors) = (look.dirty, look.errors);
                 let icon = match &look.icon {
@@ -372,10 +395,19 @@ impl Pane {
                 };
                 let name = names[ix].clone();
                 let shown_name = tab_label(&name, slot, naturals[ix], name_widths[ix]);
-                let name_color: Hsla = if active && focused { theme.text.into() } else { theme.text_muted.into() };
+                // Colored by Git as in the tree; otherwise the current tab of the
+                // focused pane stands out.
+                let (change, ignored) = self.git_look(look.path.as_deref());
+                let git_color: Option<Hsla> = match change {
+                    Some(change) => Some(change_color(&theme, change)),
+                    None => ignored.then(|| theme.text_dim.into()),
+                };
+                let name_color: Hsla =
+                    git_color.unwrap_or_else(|| if active && focused { theme.text.into() } else { theme.text_muted.into() });
                 // Group names are looked up window-wide: the pane's id keeps them apart.
                 let group = SharedString::from(format!("tab-{id}-{ix}"));
-                let (for_close, for_menu, for_drag, for_unpin) = (item.clone(), item.clone(), item.clone(), item.clone());
+                let (for_close, for_menu, for_drag, for_unpin, for_close_button) =
+                    (item.clone(), item.clone(), item.clone(), item.clone(), item.clone());
                 div()
                     .id(SharedString::from(format!("tab-{ix}")))
                     .group(group.clone())
@@ -391,7 +423,16 @@ impl Pane {
                     // The full path, as Zed shows it; an untitled tab's name
                     // only when the tab doesn't show it whole.
                     .when_some(
-                        look.path.as_deref().map(crate::clone_dialog::display_path).or_else(|| (icon_only || compact).then(|| name.clone())),
+                        look.path
+                            .as_deref()
+                            .map(|path| {
+                                let path = crate::clone_dialog::display_path(path);
+                                match change {
+                                    Some(change) => format!("{path} · {}", change.label()),
+                                    None => path,
+                                }
+                            })
+                            .or_else(|| (icon_only || shown_name != name).then(|| name.clone())),
                         |el, tip| el.when(!self.chrome.menu_open, |el| el.tooltip(move |_, cx| tooltip_view(tip.clone(), cx))),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::Activate(ix))))
@@ -415,7 +456,7 @@ impl Pane {
                         cx.stop_propagation();
                         cx.emit(PaneEvent::Drop { item: dragged.item.clone(), before: Some(ix) });
                     }))
-                    .child(icon)
+                    .child(tab_icon(icon, dirty, active, group.clone(), &theme))
                     .when(!icon_only, |el| {
                         el.child(
                             div()
@@ -425,55 +466,44 @@ impl Pane {
                                 .whitespace_nowrap()
                                 .text_color(name_color)
                                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
-                                .when(!active, |el| el.group_hover(group.clone(), |s| s.text_color(theme.text)))
+                                .when(!active && git_color.is_none(), |el| el.group_hover(group.clone(), |s| s.text_color(theme.text)))
+                                // Errors underline the name, as JetBrains does,
+                                // whatever color Git gives it.
+                                .when(errors, |el| el.text_decoration_1().text_decoration_wavy().text_decoration_color(theme.error))
                                 .child(shown_name),
                         )
                     })
-                    // Files with errors get a small dot rather than a recolored name.
-                    .when(errors && !icon_only && !compact, |el| {
-                        el.child(div().flex_shrink_0().size(px(6.)).rounded_full().bg(theme.error))
-                    })
-                    .when(!icon_only && !compact, |el| {
+                    // A pinned tab's pin, which unpins it, keeps its room.
+                    .when(pinned && !icon_only, |el| {
                         el.child(
                             div()
-                                .id(SharedString::from(format!("close-{ix}")))
+                                .id(SharedString::from(format!("unpin-{ix}")))
                                 .flex_shrink_0()
+                                // Its icon as far from the edge as the tab's icon is.
+                                .mr(px(-3.))
                                 .size(px(18.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(5.))
                                 .hover_bg(theme.active)
-                                .on_click(cx.listener(move |pane, _, _, cx| {
+                                .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
-                                    // A pinned tab's pin unpins it; otherwise this closes.
-                                    let action =
-                                        if pane.pinned.contains(&for_unpin.entity_id()) { TabAction::TogglePin } else { TabAction::Close };
-                                    cx.emit(PaneEvent::Tab(action, for_unpin.clone()));
+                                    cx.emit(PaneEvent::Tab(TabAction::TogglePin, for_unpin.clone()));
                                 }))
-                                .map(|el| {
-                                    if pinned {
-                                        el.child(icon_el(Icon::Pin, px(12.), theme.text_muted.into()))
-                                    } else if dirty {
-                                        // A dot that turns into a close button on hover.
-                                        el.child(div().size(px(7.)).rounded_full().bg(theme.accent).group_hover(group.clone(), |s| s.invisible()))
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .invisible()
-                                                    .group_hover(group.clone(), |s| s.visible())
-                                                    .child(icon_el(Icon::X, px(13.), theme.text_muted.into())),
-                                            )
-                                    } else {
-                                        el.child(
-                                            div()
-                                                .when(!active, |d| d.invisible())
-                                                .group_hover(group.clone(), |s| s.visible())
-                                                .child(icon_el(Icon::X, px(13.), theme.text_muted.into())),
-                                        )
-                                    }
-                                }),
+                                .child(icon_el(Icon::Pin, px(12.), theme.text_muted.into())),
                         )
+                    })
+                    .when(!pinned && !icon_only, |el| {
+                        el.child(tab_close(
+                            group.clone(),
+                            active,
+                            &theme,
+                            div().id(SharedString::from(format!("close-{ix}"))).on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(PaneEvent::Tab(TabAction::Close, for_close_button.clone()));
+                            })),
+                        ))
                     })
             }))
             // The tabs that don't fit, in a menu.
