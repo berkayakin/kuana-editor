@@ -1046,9 +1046,14 @@ pub fn write_keys(keys: Vec<ThemeKey>) -> std::io::Result<()> {
     })
 }
 
-/// The system's light or dark mode, as the windows are drawn in it.
+/// The system's light or dark mode: as asked at startup, then as the
+/// windows were last told (`system_appearance_changed`).
 pub fn system_appearance(cx: &App) -> Appearance {
-    match cx.window_appearance() {
+    cx.try_global::<SystemMode>().map_or_else(|| mode_of(cx.window_appearance()), |m| m.0)
+}
+
+fn mode_of(appearance: gpui::WindowAppearance) -> Appearance {
+    match appearance {
         gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight => Appearance::Light,
         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark => Appearance::Dark,
     }
@@ -1099,20 +1104,25 @@ pub fn missing_theme(name: &str) -> String {
     format!("settings.json: there's no theme named \"{name}\"")
 }
 
-/// The system's mode the theme was last made to follow, so the windows that
-/// all hear of a change apply (and report) it once.
-struct FollowedMode(Appearance);
+/// The system's mode as last heard, so the windows that all hear of a change
+/// apply (and report) it once, and nothing asks the platform after startup.
+struct SystemMode(Appearance);
 
-impl Global for FollowedMode {}
+impl Global for SystemMode {}
 
-/// The system switched between light and dark: a theme that follows it
-/// follows. The problem to report when the theme for the new mode is missing.
-pub fn system_appearance_changed(cx: &mut App) -> Option<String> {
-    let mode = system_appearance(cx);
-    if cx.try_global::<FollowedMode>().is_some_and(|m| m.0 == mode) {
+/// The system switched between light and dark (`appearance`, the window's
+/// own, from its appearance observer): a theme that follows it follows. The
+/// problem to report when the theme for the new mode is missing.
+///
+/// It mustn't ask the platform (`cx.window_appearance()`): on Linux, GPUI
+/// tells windows of a change while it holds its own state, and asking again
+/// then panics with "RefCell already borrowed".
+pub fn system_appearance_changed(appearance: gpui::WindowAppearance, cx: &mut App) -> Option<String> {
+    let mode = mode_of(appearance);
+    if cx.try_global::<SystemMode>().is_some_and(|m| m.0 == mode) {
         return None;
     }
-    cx.set_global(FollowedMode(mode));
+    cx.set_global(SystemMode(mode));
     (follows_system(Settings::get(cx)) && !apply_wanted(cx)).then(|| missing_theme(&wanted(Settings::get(cx), mode)))
 }
 
@@ -1120,8 +1130,8 @@ pub fn system_appearance_changed(cx: &mut App) -> Option<String> {
 /// one is reported with the startup problems, and that mode's default shown.
 pub fn init(cx: &mut App) {
     let registry = ThemeRegistry::load();
-    let mode = system_appearance(cx);
-    cx.set_global(FollowedMode(mode));
+    let mode = mode_of(cx.window_appearance());
+    cx.set_global(SystemMode(mode));
     let wanted = wanted(Settings::get(cx), mode);
     let fallback = if follows_system(Settings::get(cx)) && mode == Appearance::Light { DEFAULT_LIGHT_THEME } else { DEFAULT_THEME };
     if registry.find(&wanted).is_none() && cx.has_global::<crate::settings::StartupProblems>() {
@@ -1267,11 +1277,18 @@ mod tests {
             assert!(apply_wanted(cx));
             assert_eq!(Theme::get(cx).name.as_ref(), "Solarized Light");
             // Told of a change while still light, or while not following: nothing moves.
-            system_appearance_changed(cx);
+            system_appearance_changed(gpui::WindowAppearance::Light, cx);
             assert_eq!(Theme::get(cx).name.as_ref(), "Solarized Light", "the system is still light");
             cx.set_global(Settings::parse(r#"{"theme": "Nord"}"#).unwrap());
-            system_appearance_changed(cx);
+            system_appearance_changed(gpui::WindowAppearance::Dark, cx);
             assert_eq!(Theme::get(cx).name.as_ref(), "Solarized Light", "not following the system, a change of mode changes nothing");
+            // The mode heard is kept, so later choices go by it without asking the platform.
+            assert_eq!(system_appearance(cx), Appearance::Dark);
+            cx.set_global(Settings::parse(r#"{"theme": "System", "dark_theme": "Dracula"}"#).unwrap());
+            assert!(apply_wanted(cx));
+            assert_eq!(Theme::get(cx).name.as_ref(), "Dracula");
+            system_appearance_changed(gpui::WindowAppearance::VibrantLight, cx);
+            assert_eq!(Theme::get(cx).name.as_ref(), DEFAULT_LIGHT_THEME);
         });
     }
 
