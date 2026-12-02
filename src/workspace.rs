@@ -1593,8 +1593,8 @@ impl Workspace {
                 servers_observer,
                 cx.observe_window_bounds(window, |ws, window, cx| ws.remember_placement(window, cx)),
                 // The system switched between light and dark: so does a theme following it.
-                cx.observe_window_appearance(window, |ws, _, cx| {
-                    if let Some(problem) = crate::theme::system_appearance_changed(cx) {
+                cx.observe_window_appearance(window, |ws, window, cx| {
+                    if let Some(problem) = crate::theme::system_appearance_changed(window.appearance(), cx) {
                         ws.report_config_problems(vec![problem], cx);
                     }
                 }),
