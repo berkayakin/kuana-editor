@@ -82,10 +82,7 @@ impl Workspace {
         self.sync_repos(window, cx);
         self.save_state(cx);
         // Problems in the project's settings file show when it opens.
-        if let Some(project) = &self.folders {
-            for folder in project.folders() {
-                crate::project_settings::layers(folder);
-            }
+        if self.folders.is_some() {
             self.check_config(cx);
         }
         let folders = self.folders.as_ref().map(|p| p.folders().to_vec()).unwrap_or_default();

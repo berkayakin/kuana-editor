@@ -21,10 +21,11 @@ pub fn paths_from_urls(urls: &[String]) -> Vec<PathBuf> {
 /// to open Kuana in one from there: the Dock icon's menu on macOS (also while
 /// Kuana isn't running; a click comes back as an open-file event) and the
 /// taskbar's jump list on Windows (a click starts `kuana <folder>`). Linux
-/// desktops have no such list. Returns the folders the user removed from the
-/// jump list, for Kuana's list to drop too.
+/// desktops have no such list. `projects` are the ones that exist. Returns
+/// the folders the user removed from the jump list, for Kuana's list to drop
+/// too.
 pub fn show_recent_projects(projects: &[PathBuf], cx: &mut gpui::App) -> Vec<PathBuf> {
-    let projects: Vec<PathBuf> = projects.iter().filter(|p| p.is_dir()).cloned().collect();
+    let projects = projects.to_vec();
     // Not from tests: the Dock's list is the user's.
     #[cfg(all(target_os = "macos", not(test)))]
     show_in_dock(projects.clone(), cx);

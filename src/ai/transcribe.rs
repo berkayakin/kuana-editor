@@ -32,7 +32,7 @@ pub fn transcribe(endpoint: &Endpoint, model: &str, wav: Vec<u8>, language: Opti
         fields.push(("prompt", prompt.to_string()));
     }
     let body = multipart(&boundary, &fields, ("file", "speech.wav", "audio/wav", &wav));
-    let reply = super::http::post_json_reply(&format!("{}/audio/transcriptions", endpoint.url), &endpoint.headers(), &format!("multipart/form-data; boundary={boundary}"), body).map_err(|e| e.to_string())?;
+    let reply = super::http::post_json_reply(&format!("{}/audio/transcriptions", endpoint.url), &endpoint.headers()?, &format!("multipart/form-data; boundary={boundary}"), body).map_err(|e| e.to_string())?;
     reply.get("text").and_then(Value::as_str).map(|t| t.trim().to_string()).ok_or_else(|| "The service answered without text".to_string())
 }
 

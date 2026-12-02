@@ -171,10 +171,24 @@ impl ConnectionDialog {
             set(&database, &config.database, cx);
         }
         set(&user, &config.user, cx);
-        if editing && config.save_password
-            && let Some(saved) = super::saved_password(&config.id)
-        {
-            set(&password, &saved, cx);
+        if editing && config.save_password {
+            // Read in the background: the keychain can wait for the user to
+            // allow Kuana in. Filled in unless something was typed meanwhile.
+            let id = config.id.clone();
+            let read = cx.background_executor().spawn(async move { super::saved_password(&id) });
+            let field = password.clone();
+            cx.spawn(async move |_, cx| {
+                let Some(saved) = read.await else { return };
+                field
+                    .update(cx, |e, cx| {
+                        if e.text(cx).is_empty() {
+                            e.set_text(&saved, cx);
+                            e.select_range(saved.len()..saved.len(), cx);
+                        }
+                    })
+                    .ok();
+            })
+            .detach();
         }
         let focus = if ask_password.is_some() { &password } else { &name };
         window.focus(&focus.focus_handle(cx));

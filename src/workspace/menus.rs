@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How long a move to the Trash runs before a toast says it's under way.
+const SLOW_TRASH: Duration = Duration::from_secs(2);
+
 impl Workspace {
     // ---- Editor context menu -----------------------------------------------------
 
@@ -669,8 +672,30 @@ impl Workspace {
     }
 
     pub(super) fn apply_file_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(step) = self.file_history.begin(redo) else { return };
+        // Off the UI thread: the Trash can wait on other processes.
+        let change = step.change.clone();
+        let job = cx.background_executor().spawn(async move { change.invert() });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            this.update_in(cx, |ws, window, cx| {
+                let result = ws.file_history.finish(&step, result);
+                ws.file_history_applied(redo, &step.label, result, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn file_history_applied(
+        &mut self,
+        redo: bool,
+        label: &str,
+        result: std::io::Result<crate::file_history::Change>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::file_history::Change;
-        let Some((label, result)) = self.file_history.step(redo) else { return };
         let mut changed = Vec::new();
         match result {
             Ok(done) => done.visit(&mut |change| match change {
@@ -831,19 +856,42 @@ impl Workspace {
     /// name if taken); then, like JetBrains, an offer to add them to Git.
     pub(super) fn drop_into_tree(&mut self, paths: Vec<PathBuf>, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.tree.update(cx, |t, cx| t.set_drop_target(None, cx));
-        let mut added = Vec::new();
-        let mut problems = Vec::new();
-        for source in paths {
-            let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if dir.starts_with(&source) {
-                problems.push(format!("{name} can't go inside itself"));
-                continue;
+        // Copied in the background: a big folder, a file the cloud has to
+        // fetch first or a remote project (a request per file) takes a while.
+        let copy = cx.background_executor().spawn({
+            let dir = dir.clone();
+            async move {
+                let mut added = Vec::new();
+                let mut problems = Vec::new();
+                for source in paths {
+                    let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    if dir.starts_with(&source) {
+                        problems.push(format!("{name} can't go inside itself"));
+                        continue;
+                    }
+                    match copy_into(&source, &dir) {
+                        Ok(path) => {
+                            let is_dir = path.is_dir_on_host();
+                            added.push((path, is_dir));
+                        }
+                        Err(err) => problems.push(format!("{name}: {err}")),
+                    }
+                }
+                (added, problems)
             }
-            match copy_into(&source, &dir) {
-                Ok(path) => added.push(path),
-                Err(err) => problems.push(format!("{name}: {err}")),
-            }
-        }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (added, problems) = copy.await;
+            this.update_in(cx, |ws, window, cx| ws.dropped_into_tree(added, problems, dir, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Files dropped on the tree were copied (`added`, with whether each is
+    /// a folder): undo, reveal, and offer to add them to Git.
+    fn dropped_into_tree(&mut self, added: Vec<(PathBuf, bool)>, problems: Vec<String>, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let ignored: Vec<bool> = added.iter().map(|(p, is_dir)| self.project_ignores(p, *is_dir)).collect();
+        let added: Vec<PathBuf> = added.into_iter().map(|(p, _)| p).collect();
         if !problems.is_empty() {
             self.toast(ToastKind::Error, "Couldn't copy everything", Some(problems.join("\n")), cx);
         }
@@ -860,7 +908,6 @@ impl Workspace {
         self.after_fs_change(&added, cx);
         self.schedule_session_save(cx);
         let Some(repo) = self.repo(cx).filter(|r| added.iter().all(|p| p.starts_with(r))) else { return };
-        let ignored: Vec<bool> = added.iter().map(|p| self.project_ignores(p, p.is_dir_on_host())).collect();
         let added: Vec<PathBuf> = added.into_iter().zip(ignored).filter(|(_, ignored)| !ignored).map(|(p, _)| p).collect();
         if added.is_empty() {
             return;
@@ -1041,21 +1088,61 @@ impl Workspace {
 
     /// Moves a file or folder to the Trash (undoable), closing its tabs.
     pub(super) fn move_to_trash(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let trashed = match crate::file_history::move_to_trash(path) {
-            Ok(trashed) => trashed,
-            Err(err) => {
-                self.toast(ToastKind::Error, format!("Couldn't move to the {}", trash_name()), Some(err.to_string()), cx);
-                return;
-            }
-        };
+        self.move_to_trash_then(path, window, cx, |_, _, _| {});
+    }
+
+    /// `move_to_trash`, then `then` once the file is there. The system's
+    /// Trash runs on a background thread: it can wait on other processes
+    /// (Finder, file coordination in a synced folder), and on the UI
+    /// thread a wait like that froze the window for good.
+    pub(super) fn move_to_trash_then(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let path = path.to_path_buf();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let id = self.file_history.record(format!("Delete “{name}”"), crate::file_history::Change::Trashed(trashed));
-        self.close_tabs_under(path, window, cx);
-        self.tree.update(cx, |t, _| t.forget(path));
-        self.recent.retain(|p| !p.starts_with(path));
-        self.after_fs_change(&[path.to_path_buf()], cx);
-        let message = format!("Moved “{name}” to the {}", trash_name());
-        self.toast_with_button(ToastKind::Success, message, None, Some(ToastButton::UndoFile(id)), cx);
+        let job = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { crate::file_history::move_to_trash(&path) }
+        });
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
+        // Say so when it takes a while, rather than seem to do nothing.
+        cx.spawn({
+            let (done, name) = (done.clone(), name.clone());
+            async move |this, cx| {
+                cx.background_executor().timer(SLOW_TRASH).await;
+                if !done.get() {
+                    this.update(cx, |ws, cx| ws.toast(ToastKind::Info, format!("Moving “{name}” to the {}…", trash_name()), None, cx)).ok();
+                }
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            done.set(true);
+            this.update_in(cx, |ws, window, cx| {
+                let trashed = match result {
+                    Ok(trashed) => trashed,
+                    Err(err) => {
+                        ws.toast(ToastKind::Error, format!("Couldn't move to the {}", trash_name()), Some(err.to_string()), cx);
+                        return;
+                    }
+                };
+                let id = ws.file_history.record(format!("Delete “{name}”"), crate::file_history::Change::Trashed(trashed));
+                ws.close_tabs_under(&path, window, cx);
+                ws.tree.update(cx, |t, _| t.forget(&path));
+                ws.recent.retain(|p| !p.starts_with(&path));
+                ws.after_fs_change(std::slice::from_ref(&path), cx);
+                let message = format!("Moved “{name}” to the {}", trash_name());
+                ws.toast_with_button(ToastKind::Success, message, None, Some(ToastButton::UndoFile(id)), cx);
+                then(ws, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// A toast's button, while what it does still applies (what it would

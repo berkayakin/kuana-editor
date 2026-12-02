@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How long closing a remote terminal waits for its host to say what's
+/// running there before asking without knowing.
+const HOST_ANSWER_WAIT: Duration = Duration::from_secs(3);
+
 impl Workspace {
     // ---- Running ----------------------------------------------------------------------
 
@@ -533,8 +537,38 @@ impl Workspace {
     /// running in one (the shell isn't at its prompt) or a Run tab's program.
     /// Cancel keeps them all.
     pub(super) fn close_terminals(&mut self, terminals: Vec<Entity<TerminalView>>, window: &mut Window, cx: &mut Context<Self>) {
-        let running: Vec<(SharedString, String)> =
-            terminals.iter().filter_map(|t| Some((t.read(cx).title(), t.read(cx).running_process()?))).collect();
+        use crate::terminal::Running;
+        let mut running: Vec<(SharedString, String)> = Vec::new();
+        let mut asks: Vec<(SharedString, Running)> = Vec::new();
+        for terminal in &terminals {
+            let title = terminal.read(cx).title();
+            match terminal.read(cx).running_process() {
+                Running::Known(process) => running.extend(process.map(|p| (title, p))),
+                ask => asks.push((title, ask)),
+            }
+        }
+        if asks.is_empty() {
+            self.confirm_close_terminals(terminals, running, window, cx);
+            return;
+        }
+        // A remote shell's host is asked off the UI thread, and not for
+        // long: a stalled connection would hold the request for minutes.
+        let unanswered: Vec<(SharedString, String)> = asks.iter().map(|(title, _)| (title.clone(), "a command (the host isn't answering)".to_string())).collect();
+        let job = cx.background_executor().spawn(async move { asks.into_iter().filter_map(|(title, ask)| Some((title, ask.answer()?))).collect::<Vec<_>>() });
+        let timer = cx.background_executor().timer(HOST_ANSWER_WAIT);
+        cx.spawn_in(window, async move |this, cx| {
+            let answered = match futures::future::select(job, timer).await {
+                futures::future::Either::Left((answered, _)) => answered,
+                futures::future::Either::Right(_) => unanswered,
+            };
+            running.extend(answered);
+            this.update_in(cx, |ws, window, cx| ws.confirm_close_terminals(terminals, running, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Closes the tabs, asking first when `running` lists what they'd end.
+    fn confirm_close_terminals(&mut self, terminals: Vec<Entity<TerminalView>>, running: Vec<(SharedString, String)>, window: &mut Window, cx: &mut Context<Self>) {
         let Some((title, process)) = running.first() else {
             for terminal in &terminals {
                 self.remove_terminal(terminal, window, cx);

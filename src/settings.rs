@@ -1282,12 +1282,8 @@ pub fn reload_if_changed(cx: &mut App) -> Vec<String> {
             theme::apply_fonts(cx);
         }
     }
-    // A project settings file changed: setting the same global again tells
-    // its observers, which re-apply settings everywhere.
-    if crate::project_settings::refresh() && settings_time == old_settings {
-        let settings = Settings::get(cx).clone();
-        cx.set_global(settings);
-    }
+    // Project settings files are checked in the background (each is a
+    // request to the host on a remote project): `Workspace::check_config`.
     problems.extend(crate::project_settings::take_problems());
     // A different base keymap needs the bindings rebuilt too.
     let installed = cx.try_global::<keymap::Installed>().map(|i| i.0);

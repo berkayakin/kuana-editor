@@ -998,14 +998,17 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Removes an extension: a linked folder is only unlinked; an installed one
-/// goes to the Trash. What its code downloaded goes too.
+/// goes to the Trash. What its code downloaded goes too. Blocking: off the
+/// UI thread.
 pub fn uninstall(path: &Path) -> Result<(), String> {
     let id = read_toml(&path.join("extension.toml")).ok().and_then(|m| m.get("id").and_then(Value::as_str).map(str::to_string));
     let id = id.or_else(|| Some(path.file_name()?.to_string_lossy().into_owned()));
     if path.is_symlink() {
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
     } else {
-        trash::delete(path).map_err(|e| e.to_string())?;
+        // NSFileManager on macOS, not the `trash` crate's default there,
+        // which asks Finder over Apple Events and waits on it.
+        crate::file_history::move_to_trash(path).map_err(|e| e.to_string())?;
     }
     wasm::forget_compiled(path);
     if let Some(id) = id {

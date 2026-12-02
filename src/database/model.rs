@@ -82,13 +82,14 @@ impl DbModel {
     }
 
     /// Adds or replaces a connection, saving the list (and its password, when
-    /// it's to be kept). A changed connection disconnects.
-    pub fn save(&mut self, config: ConnectionConfig, password: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
-        match (&password, config.save_password) {
-            (Some(password), true) => super::save_password(&config.id, password)?,
-            (_, false) => super::forget_password(&config.id),
-            _ => {}
-        }
+    /// it's to be kept). A changed connection disconnects. The task says
+    /// whether both were saved.
+    pub fn save(&mut self, config: ConnectionConfig, password: Option<String>, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        let keychain = match (password, config.save_password) {
+            (Some(password), true) => write_password(&config.id, Some(password), cx),
+            (_, false) => write_password(&config.id, None, cx),
+            _ => Task::ready(Ok(())),
+        };
         match self.connections.iter().position(|c| c.id == config.id) {
             Some(ix) => {
                 if self.connections[ix] != config {
@@ -100,30 +101,31 @@ impl DbModel {
         }
         let saved = super::save_connections(&self.connections).map_err(|e| format!("Couldn't save the connections: {e}"));
         cx.notify();
-        saved
+        both(keychain, saved, cx)
     }
 
     /// The password prompt's Save password: keeps `password` in the keychain
     /// (None: forgets the saved one), without disconnecting.
-    pub fn keep_password(&mut self, id: &str, password: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(config) = self.connections.iter_mut().find(|c| c.id == id) else { return Ok(()) };
-        match password {
-            Some(password) => super::save_password(id, password)?,
-            None => super::forget_password(id),
+    pub fn keep_password(&mut self, id: &str, password: Option<&str>, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        if !self.connections.iter().any(|c| c.id == id) {
+            return Task::ready(Ok(()));
         }
-        config.save_password = password.is_some();
+        let keychain = write_password(id, password.map(str::to_string), cx);
+        if let Some(config) = self.connections.iter_mut().find(|c| c.id == id) {
+            config.save_password = password.is_some();
+        }
         let saved = super::save_connections(&self.connections).map_err(|e| format!("Couldn't save the connections: {e}"));
         cx.notify();
-        saved
+        both(keychain, saved, cx)
     }
 
-    pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn remove(&mut self, id: &str, cx: &mut Context<Self>) -> Task<Result<(), String>> {
         self.forget(id);
         self.connections.retain(|c| c.id != id);
-        super::forget_password(id);
+        let keychain = write_password(id, None, cx);
         let saved = super::save_connections(&self.connections).map_err(|e| format!("Couldn't save the connections: {e}"));
         cx.notify();
-        saved
+        both(keychain, saved, cx)
     }
 
     /// Drops a connection's session and everything read through it.
@@ -159,17 +161,32 @@ impl DbModel {
     /// to show (also kept in `live` as `Failed`).
     pub fn connect(&mut self, id: &str, password: Option<String>, cx: &mut Context<Self>) -> Task<Result<(), String>> {
         let Some(config) = self.config(id).cloned() else { return Task::ready(Err("No such connection".into())) };
-        let password = match password.or_else(|| config.save_password.then(|| super::saved_password(id)).flatten()) {
-            Some(password) => password,
-            // A SQLite file has none.
-            None if !config.kind.has_login() => String::new(),
+        // The saved one is read in the background: the keychain can wait
+        // for the user to allow Kuana in. A SQLite file has none.
+        let password = match password {
+            Some(password) => Task::ready(Some(password)),
+            None if !config.kind.has_login() => Task::ready(Some(String::new())),
+            None if config.save_password => {
+                let id = id.to_string();
+                cx.background_executor().spawn(async move { super::saved_password(&id) })
+            }
             None => return Task::ready(Err(NEEDS_PASSWORD.into())),
         };
         self.live.insert(id.to_string(), Live::Connecting);
         cx.notify();
-        let connecting = Session::connect(&config, password);
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
+            let Some(password) = password.await else {
+                this.update(cx, |this, cx| {
+                    if matches!(this.live.get(&id), Some(Live::Connecting)) {
+                        this.live.remove(&id);
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return Err(NEEDS_PASSWORD.into());
+            };
+            let connecting = Session::connect(&config, password);
             let result = connecting.await.unwrap_or_else(|_| Err("The connection thread stopped".into()));
             this.update(cx, |this, cx| {
                 // Disconnected (or removed) meanwhile.
@@ -261,6 +278,30 @@ impl DbModel {
 }
 
 /// `connect`'s error when there's no password to connect with.
+/// Notes `id`'s password (None: none) and writes it to the keychain in
+/// the background.
+fn write_password(id: &str, password: Option<String>, cx: &mut Context<DbModel>) -> Task<Result<(), String>> {
+    super::note_password(id, password.clone());
+    let id = id.to_string();
+    cx.background_executor().spawn(async move {
+        match password {
+            Some(password) => super::save_password(&id, &password).map_err(|e| format!("Couldn't save the password: {e}")),
+            None => {
+                super::forget_password(&id);
+                Ok(())
+            }
+        }
+    })
+}
+
+/// The keychain's write, then the connection list's result.
+fn both(keychain: Task<Result<(), String>>, saved: Result<(), String>, cx: &mut Context<DbModel>) -> Task<Result<(), String>> {
+    cx.background_executor().spawn(async move {
+        keychain.await?;
+        saved
+    })
+}
+
 pub const NEEDS_PASSWORD: &str = "Enter the password to connect";
 
 fn loaded<T>(result: Result<T, String>) -> Loaded<T> {

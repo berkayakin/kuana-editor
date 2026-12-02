@@ -1045,6 +1045,9 @@ pub struct Workspace {
     merged_git: std::cell::RefCell<Option<(Vec<(usize, usize)>, Arc<HashMap<PathBuf, git::Change>>, Arc<HashSet<PathBuf>>)>>,
     /// Project folders opened before, newest first.
     recent_projects: Vec<PathBuf>,
+    /// What the Welcome screen knows of its recent projects and files on
+    /// disk, checked in the background (`welcome::WelcomeDisk`).
+    welcome_disk: std::cell::RefCell<welcome::WelcomeDisk>,
     toasts: Vec<Toast>,
     next_toast: usize,
     context_menu: Option<OpenContextMenu>,
@@ -1537,6 +1540,7 @@ impl Workspace {
             merged_git: Default::default(),
             git,
             recent_projects: state.recent_projects.clone(),
+            welcome_disk: Default::default(),
             toasts: Vec::new(),
             next_toast: 0,
             context_menu: None,

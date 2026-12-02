@@ -144,6 +144,11 @@ pub struct FileHistory {
     entries: Vec<Entry>,
     cursor: usize,
     next_id: u64,
+    /// Operations recorded so far: one recorded during a step makes the
+    /// step's entry stale.
+    records: u64,
+    /// A step is running (off the UI thread).
+    stepping: bool,
 }
 
 struct Entry {
@@ -158,6 +163,7 @@ impl FileHistory {
     pub fn record(&mut self, label: impl Into<String>, change: Change) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
+        self.records += 1;
         self.entries.truncate(self.cursor);
         self.entries.push(Entry { id, label: label.into(), change });
         if self.entries.len() > LIMIT {
@@ -186,25 +192,59 @@ impl FileHistory {
         self.entries.get(self.cursor).map(|entry| entry.label.as_str())
     }
 
-    /// Undoes (or redoes) the operation next to the cursor. On failure the
-    /// entry is dropped: what's on disk no longer matches it.
-    pub fn step(&mut self, redo: bool) -> Option<(String, io::Result<Change>)> {
+    /// Starts undoing (or redoing) the operation next to the cursor: the
+    /// change to invert, which runs off the UI thread (the Trash can wait
+    /// on other processes), then goes to `finish`. None while one runs.
+    pub fn begin(&mut self, redo: bool) -> Option<Step> {
+        if self.stepping {
+            return None;
+        }
         let ix = if redo { self.cursor } else { self.cursor.checked_sub(1)? };
         let entry = self.entries.get(ix)?;
-        let label = entry.label.clone();
-        match entry.change.clone().invert() {
-            Ok(done) => {
+        self.stepping = true;
+        Some(Step { id: entry.id, redo, label: entry.label.clone(), change: entry.change.clone(), records: self.records })
+    }
+
+    /// What inverting `step`'s change did. On failure the entry is dropped:
+    /// what's on disk no longer matches it, as when an operation was
+    /// recorded meanwhile (the cursor moved past it).
+    pub fn finish(&mut self, step: &Step, result: io::Result<Change>) -> io::Result<Change> {
+        self.stepping = false;
+        let Some(ix) = self.entries.iter().position(|e| e.id == step.id) else { return result };
+        match result {
+            Ok(done) if self.records == step.records => {
                 self.entries[ix].change = done.clone();
-                self.cursor = if redo { ix + 1 } else { ix };
-                Some((label, Ok(done)))
+                self.cursor = if step.redo { ix + 1 } else { ix };
+                Ok(done)
             }
-            Err(err) => {
+            result => {
                 self.entries.remove(ix);
-                self.cursor = ix;
-                Some((label, Err(err)))
+                if ix < self.cursor {
+                    self.cursor -= 1;
+                }
+                result
             }
         }
     }
+
+    /// `begin`, the change inverted here, `finish`.
+    #[cfg(test)]
+    pub fn step(&mut self, redo: bool) -> Option<(String, io::Result<Change>)> {
+        let step = self.begin(redo)?;
+        let result = step.change.clone().invert();
+        Some((step.label.clone(), self.finish(&step, result)))
+    }
+}
+
+/// An undo or redo under way (see `FileHistory::begin`).
+pub struct Step {
+    id: u64,
+    redo: bool,
+    pub label: String,
+    /// What to invert.
+    pub change: Change,
+    /// `FileHistory::records` when it began.
+    records: u64,
 }
 
 /// The highest folder that creating `path` would create, else `path`
@@ -249,6 +289,33 @@ mod tests {
         assert_eq!(history.undo_label(), None);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "new");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_step_runs_alone_and_goes_stale_when_something_is_recorded_meanwhile() {
+        let (a, b, c) = (PathBuf::from("/x/a"), PathBuf::from("/x/b"), PathBuf::from("/x/c"));
+        let mut history = FileHistory::default();
+        history.record("Rename a", Change::Renamed { from: a.clone(), to: b.clone() });
+        let step = history.begin(false).unwrap();
+        assert!(history.begin(false).is_none(), "one step at a time");
+        // The rename back worked, but a new operation came first.
+        let new = history.record("New File c", Change::Created(c));
+        let done = Change::Renamed { from: b, to: a };
+        assert!(history.finish(&step, Ok(done)).is_ok());
+        // The rename's entry is gone; the new one is still next to undo.
+        assert_eq!((history.undo_id(), history.redo_label()), (Some(new), None));
+        assert!(history.begin(false).is_some());
+    }
+
+    #[test]
+    fn a_failed_step_drops_its_entry() {
+        let mut history = FileHistory::default();
+        history.record("New File a", Change::Created(PathBuf::from("/x/a")));
+        let second = history.record("New File b", Change::Created(PathBuf::from("/x/b")));
+        let step = history.begin(false).unwrap();
+        assert!(history.finish(&step, Err(io::Error::other("no"))).is_err());
+        assert_eq!((history.undo_label(), history.redo_label()), (Some("New File a"), None));
+        assert_ne!(history.undo_id(), Some(second));
     }
 
     /// Uses the real Trash: `cargo test -- --ignored trash_round_trip`.

@@ -79,7 +79,7 @@ fn run(endpoint: &Endpoint, request: &Request, stop: &AtomicBool, send: &mut dyn
         Wire::Anthropic => (format!("{}/messages", endpoint.url), anthropic::body(request), anthropic::beta_headers(request)),
         Wire::OpenAi(flavor) => (format!("{}/chat/completions", endpoint.url), openai::body(request, flavor), Vec::new()),
     };
-    headers.extend(endpoint.headers());
+    headers.extend(endpoint.headers()?);
     let mut attempt = 0;
     loop {
         attempt += 1;

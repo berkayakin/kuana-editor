@@ -231,14 +231,35 @@ pub fn new_id() -> String {
 
 const KEYCHAIN_SERVICE: &str = "Kuana Database";
 
-pub fn saved_password(id: &str) -> Option<String> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, id).ok()?.get_password().ok()
+/// Each connection's password as last read or set, this run. The keychain
+/// can wait for the user to allow Kuana in (after an update changes its
+/// signature), so it's only reached off the UI thread, and a write is
+/// noted here first, so a connect right after it reads the new password.
+static PASSWORDS: std::sync::Mutex<Option<std::collections::HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
+
+/// Notes `id`'s password (None: there's none) without the keychain.
+pub fn note_password(id: &str, password: Option<String>) {
+    PASSWORDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(std::collections::HashMap::new).insert(id.to_string(), password);
 }
 
+/// `id`'s saved password. Blocking the first time: off the UI thread. A
+/// keychain that refuses (denied, locked) counts as none for this run.
+pub fn saved_password(id: &str) -> Option<String> {
+    if let Some(known) = PASSWORDS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| p.get(id)) {
+        return known.clone();
+    }
+    // Not under the lock: the keychain may be waiting for the user.
+    let password = keyring::Entry::new(KEYCHAIN_SERVICE, id).ok().and_then(|e| e.get_password().ok());
+    note_password(id, password.clone());
+    password
+}
+
+/// Blocking: off the UI thread (`note_password` first).
 pub fn save_password(id: &str, password: &str) -> Result<(), String> {
     keyring::Entry::new(KEYCHAIN_SERVICE, id).and_then(|e| e.set_password(password)).map_err(|e| e.to_string())
 }
 
+/// Blocking: off the UI thread (`note_password` first).
 pub fn forget_password(id: &str) {
     if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, id) {
         let _ = entry.delete_credential();

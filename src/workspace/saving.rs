@@ -275,9 +275,13 @@ impl Workspace {
     }
 
     pub(super) fn restart_to_update(&mut self, cx: &mut Context<Self>) {
-        if let Err(err) = updater::restart(cx) {
-            self.toast(ToastKind::Error, "Couldn't install the update", Some(err), cx);
-        }
+        let installing = updater::restart(cx);
+        cx.spawn(async move |ws, cx| {
+            if let Err(err) = installing.await {
+                ws.update(cx, |ws, cx| ws.toast(ToastKind::Error, "Couldn't install the update", Some(err), cx)).ok();
+            }
+        })
+        .detach();
     }
 
     /// Saves what it can before the window closes, the app quits or the

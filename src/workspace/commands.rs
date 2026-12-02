@@ -317,10 +317,35 @@ impl Workspace {
 impl Workspace {
     // ---- Settings and keymap files -----------------------------------------------------
 
-    /// Applies settings.json / keymap.json if they changed, reporting problems.
+    /// Applies settings.json / keymap.json if they changed, reporting
+    /// problems; then the project's settings files, in the background, since
+    /// on a remote project each folder's is a request to the host.
     pub(super) fn check_config(&mut self, cx: &mut Context<Self>) {
         let problems = settings::reload_if_changed(cx);
         self.report_config_problems(problems, cx);
+        let folders = self.folders.as_ref().map(|p| p.folders().to_vec()).unwrap_or_default();
+        let job = cx.background_executor().spawn(async move {
+            // A folder not read yet (a project just opened or added) is read
+            // here, so its file's problems show.
+            for folder in &folders {
+                crate::project_settings::layers(folder);
+            }
+            crate::project_settings::refresh()
+        });
+        cx.spawn(async move |ws, cx| {
+            let changed = job.await;
+            ws.update(cx, |ws, cx| {
+                // Setting the same global again tells its observers, which
+                // re-apply settings everywhere.
+                if changed {
+                    let settings = Settings::get(cx).clone();
+                    cx.set_global(settings);
+                }
+                ws.report_config_problems(crate::project_settings::take_problems(), cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn report_config_problems(&mut self, problems: Vec<String>, cx: &mut Context<Self>) {

@@ -116,9 +116,7 @@ impl Workspace {
                 s.restart_under(folder, cx);
             }
         });
-        for folder in added {
-            crate::project_settings::layers(folder);
-        }
+        // Reads the added folders' settings files in the background.
         self.check_config(cx);
         self.tests_files_changed(added.to_vec(), cx);
         self.todo_files_changed(added.iter().chain(removed).cloned(), cx);

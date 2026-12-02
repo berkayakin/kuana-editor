@@ -16,6 +16,12 @@ use crate::agents::{
 use crate::diff_view::{Compared, DiffSource};
 use serde_json::{Value, json};
 
+/// What putting a file back does on disk (`put_back_files`).
+enum PutBack {
+    Trash,
+    Write(Vec<u8>),
+}
+
 impl Workspace {
     pub(super) fn toggle_agents(&mut self, _: &ToggleAgents, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_agents_view(cx);
@@ -851,8 +857,9 @@ impl Workspace {
             if !answer.await {
                 return;
             }
-            this.update_in(cx, |ws, window, cx| {
-                let failed = ws.put_back_files(&files, window, cx);
+            let Ok(putting) = this.update_in(cx, |ws, window, cx| ws.put_back_files(files, window, cx)) else { return };
+            let failed = putting.await;
+            this.update(cx, |ws, cx| {
                 session.update(cx, |s, cx| {
                     s.checkpoints.forget_from(turn);
                     let text = if turn > 0 { format!("Files put back as they were before message {turn}.") } else { format!("The agent's changes to {count} were undone.") };
@@ -888,14 +895,19 @@ impl Workspace {
         let (view, session) = (view.clone(), session.clone());
         cx.spawn_in(window, async move |this, cx| {
             let choice = answer.await.ok();
-            this.update_in(cx, |ws, window, cx| match choice {
-                Some(0) => {
-                    let failed = ws.put_back_files(&files, window, cx);
+            if choice == Some(0) {
+                let Ok(putting) = this.update_in(cx, |ws, window, cx| ws.put_back_files(files, window, cx)) else { return };
+                let failed = putting.await;
+                this.update(cx, |ws, cx| {
                     if !failed.is_empty() {
                         ws.toast(ToastKind::Error, "Some files couldn't be put back", Some(failed.join("\n")), cx);
                     }
                     session.update(cx, |s, cx| s.edit_and_send(turn, text, context, true, cx));
-                }
+                })
+                .ok();
+                return;
+            }
+            this.update(cx, |_, cx| match choice {
                 Some(1) => session.update(cx, |s, cx| s.edit_and_send(turn, text, context, false, cx)),
                 _ => view.update(cx, |v, cx| v.resume_editing(turn, &text, context, cx)),
             })
@@ -905,50 +917,69 @@ impl Workspace {
     }
 
     /// Files back as they were (Local History keeps what they are now); the
-    /// ones that couldn't be, with why.
-    fn put_back_files(&mut self, files: &[(PathBuf, Before)], window: &mut Window, cx: &mut Context<Self>) -> Vec<String> {
-        let mut failed = Vec::new();
+    /// task gives the ones that couldn't be, with why. A file with a tab is
+    /// put back through it here; the disk work (Local History, the Trash,
+    /// writes) runs in the background, since the Trash can wait on other
+    /// processes and a remote project's files are requests to the host.
+    fn put_back_files(&mut self, files: Vec<(PathBuf, Before)>, window: &mut Window, cx: &mut Context<Self>) -> Task<Vec<String>> {
+        let mut jobs = Vec::new();
         for (path, before) in files {
-            if let Ok(now) = self.agent_before(path, cx)
-                && let Some(text) = now.text()
-            {
-                crate::local_history::record(path, &text, crate::local_history::Kind::BeforeRestore);
-            }
-            if let Err(e) = self.put_back(path, before, window, cx) {
-                failed.push(format!("{}: {e}", self.display_rel(path)));
-            }
-            self.files_written([path.clone()], cx);
+            let label = self.display_rel(&path);
+            // What it is now, for Local History: its tab's text, else read
+            // from disk in the background.
+            let tab_text = self.agent_document(&path, cx).map(|e| e.read(cx).doc.read(cx).rope().to_string());
+            let disk = match before {
+                Before::Missing => {
+                    // Every tab of it closes for good (document released, the
+                    // language server told), so nothing holds the old text.
+                    while let Some(editor) = self.tab_for(&path, cx) {
+                        self.remove_tab(&editor, window, cx);
+                    }
+                    Some(PutBack::Trash)
+                }
+                before => match self.agent_document(&path, cx) {
+                    Some(editor) => {
+                        let text = before.text().unwrap_or_default();
+                        editor.update(cx, |e, cx| e.replace_text(&text, cx));
+                        self.save_editor(&editor, window, cx);
+                        None
+                    }
+                    None => Some(PutBack::Write(match before {
+                        Before::Bytes(bytes) => bytes.to_vec(),
+                        Before::Text(text) => text.into_bytes(),
+                        Before::Missing => unreachable!("handled above"),
+                    })),
+                },
+            };
+            jobs.push((path, label, tab_text, disk));
         }
-        failed
-    }
-
-    /// One file back as it was: through its tab when it has one (one undo
-    /// step, saved), else its bytes written as they were; a file that didn't
-    /// exist goes to the Trash.
-    fn put_back(&mut self, path: &Path, before: &Before, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        if matches!(before, Before::Missing) {
-            if !path.exists() {
-                return Ok(());
+        let paths: Vec<PathBuf> = jobs.iter().map(|(path, ..)| path.clone()).collect();
+        let work = cx.background_executor().spawn(async move {
+            let mut failed = Vec::new();
+            for (path, label, tab_text, disk) in jobs {
+                let now = tab_text.or_else(|| crate::fs::read(&path).ok().map(|bytes| crate::encoding::decode(&bytes, None).0));
+                if let Some(now) = &now {
+                    crate::local_history::record(&path, now, crate::local_history::Kind::BeforeRestore);
+                }
+                let result = match disk {
+                    None => Ok(()),
+                    Some(PutBack::Trash) if !path.exists_on_host() => Ok(()),
+                    Some(PutBack::Trash) => crate::file_history::move_to_trash(&path).map(drop).map_err(|e| e.to_string()),
+                    Some(PutBack::Write(bytes)) => {
+                        path.parent().map_or(Ok(()), crate::fs::create_dir_all).and_then(|()| crate::fs::write(&path, &bytes)).map_err(|e| e.to_string())
+                    }
+                };
+                if let Err(e) = result {
+                    failed.push(format!("{label}: {e}"));
+                }
             }
-            // Every tab of it closes for good (document released, the
-            // language server told), so nothing holds the old text.
-            while let Some(editor) = self.tab_for(path, cx) {
-                self.remove_tab(&editor, window, cx);
-            }
-            return crate::file_history::move_to_trash(path).map(|_| ()).map_err(|e| e.to_string());
-        }
-        if let Some(editor) = self.agent_document(path, cx) {
-            let text = before.text().unwrap_or_default();
-            editor.update(cx, |e, cx| e.replace_text(&text, cx));
-            self.save_editor(&editor, window, cx);
-            return Ok(());
-        }
-        let bytes: Vec<u8> = match before {
-            Before::Bytes(bytes) => bytes.to_vec(),
-            Before::Text(text) => text.clone().into_bytes(),
-            Before::Missing => unreachable!("handled above"),
-        };
-        path.parent().map_or(Ok(()), crate::fs::create_dir_all).and_then(|()| crate::fs::write(path, &bytes)).map_err(|e| e.to_string())
+            failed
+        });
+        cx.spawn(async move |ws, cx| {
+            let failed = work.await;
+            ws.update(cx, |ws, cx| ws.files_written(paths, cx)).ok();
+            failed
+        })
     }
 
     // ---- Context and asking ----------------------------------------------------------------

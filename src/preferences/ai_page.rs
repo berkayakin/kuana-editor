@@ -15,6 +15,9 @@ pub(super) struct AiPage {
     pub models_task: Option<Task<()>>,
     /// What the key field last did ("Saved in the keychain").
     pub key_status: Option<String>,
+    /// The keychain being read, or written, for a provider (off the UI
+    /// thread: it can wait for the user to allow Kuana in).
+    pub key_task: Option<(&'static str, Task<()>)>,
 }
 
 impl Preferences {
@@ -60,6 +63,24 @@ impl Preferences {
             })
             .ok();
         }));
+    }
+
+    /// Reads the provider's key from the keychain in the background, then
+    /// draws the page again (`keys::source` knows it then).
+    fn read_key(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        if self.ai.key_task.as_ref().is_some_and(|(p, _)| *p == provider) {
+            return;
+        }
+        let job = cx.background_executor().spawn(async move { keys::saved(provider) });
+        let task = cx.spawn(async move |this, cx| {
+            job.await;
+            this.update(cx, |this, cx| {
+                this.ai.key_task = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.ai.key_task = Some((provider, task));
     }
 
     pub(super) fn render_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -111,11 +132,15 @@ impl Preferences {
             // ---- Key
             if !info.keyless || info.id == "custom" {
                 let source = keys::source(info);
+                if source.is_none() {
+                    self.read_key(info.id, cx);
+                }
                 let status = self.ai.key_status.clone().unwrap_or_else(|| match source {
-                    keys::Source::Keychain => "A key is saved in the keychain.".into(),
-                    keys::Source::Environment => format!("Using {}.", info.key_var.unwrap_or("the environment")),
-                    keys::Source::Missing if info.keyless => "Optional for this server.".into(),
-                    keys::Source::Missing => "No key yet.".into(),
+                    None => "Looking in the keychain…".into(),
+                    Some(keys::Source::Keychain) => "A key is saved in the keychain.".into(),
+                    Some(keys::Source::Environment) => format!("Using {}.", info.key_var.unwrap_or("the environment")),
+                    Some(keys::Source::Missing) if info.keyless => "Optional for this server.".into(),
+                    Some(keys::Source::Missing) => "No key yet.".into(),
                 });
                 let provider_id = info.id;
                 let control = div()
@@ -125,16 +150,29 @@ impl Preferences {
                     .child(div().w(px(220.)).flex().child(input_box(&self.ai_key, None, window, cx)))
                     .child(text_button("ai-key-save", "Save", true, cx).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         let key = this.ai_key.read(cx).text(cx);
-                        let result = keys::save(provider_id, &key);
-                        this.ai.key_status = Some(match &result {
-                            Ok(()) if key.trim().is_empty() => "Removed from the keychain.".into(),
-                            Ok(()) => "Saved in the keychain.".into(),
-                            Err(e) => format!("Couldn't save it: {e}"),
-                        });
                         set_field(&this.ai_key, "", cx);
-                        // A new key may list other models.
-                        let (provider, url) = (provider_id.to_string(), Self::ai_settings(cx).providers.get(provider_id).and_then(|p| p.url.clone()));
-                        this.load_models(&provider, url, true, cx);
+                        this.ai.key_status = Some("Saving…".into());
+                        let job = cx.background_executor().spawn({
+                            let key = key.clone();
+                            async move { keys::save(provider_id, &key) }
+                        });
+                        let task = cx.spawn(async move |this, cx| {
+                            let result = job.await;
+                            this.update(cx, |this, cx| {
+                                this.ai.key_task = None;
+                                this.ai.key_status = Some(match &result {
+                                    Ok(()) if key.trim().is_empty() => "Removed from the keychain.".into(),
+                                    Ok(()) => "Saved in the keychain.".into(),
+                                    Err(e) => format!("Couldn't save it: {e}"),
+                                });
+                                // A new key may list other models.
+                                let url = Self::ai_settings(cx).providers.get(provider_id).and_then(|p| p.url.clone());
+                                this.load_models(provider_id, url, true, cx);
+                                cx.notify();
+                            })
+                            .ok();
+                        });
+                        this.ai.key_task = Some((provider_id, task));
                         cx.notify();
                     })))
                     .into_any_element();

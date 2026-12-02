@@ -111,13 +111,23 @@ impl Workspace {
         crate::database::dialog::open(config, None, display, on_connect, cx);
     }
 
+    /// Shows `title` and the error if `task` fails (a keychain write, which
+    /// runs in the background).
+    fn toast_on_error(&mut self, task: Task<Result<(), String>>, title: &'static str, cx: &mut Context<Self>) {
+        cx.spawn(async move |ws, cx| {
+            if let Err(err) = task.await {
+                ws.update(cx, |ws, cx| ws.toast(ToastKind::Error, title, Some(err), cx)).ok();
+            }
+        })
+        .detach();
+    }
+
     /// The connection dialog's Connect: save it, then connect.
     fn connection_entered(&mut self, config: ConnectionConfig, password: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let model = self.db_model(cx);
         let id = config.id.clone();
-        if let Err(err) = model.update(cx, |m, cx| m.save(config, password.clone(), cx)) {
-            self.toast(ToastKind::Error, "Couldn't save the connection", Some(err), cx);
-        }
+        let saved = model.update(cx, |m, cx| m.save(config, password.clone(), cx));
+        self.toast_on_error(saved, "Couldn't save the connection", cx);
         self.show_database_view(window, cx);
         self.connect_database(id, password, None, window, cx);
     }
@@ -140,9 +150,7 @@ impl Workspace {
                 Ok(()) => {
                     if let (Some(save), Some(password)) = (asked, typed) {
                         let kept = ws.db_model(cx).update(cx, |m, cx| m.keep_password(&id, save.then_some(password.as_str()), cx));
-                        if let Err(err) = kept {
-                            ws.toast(ToastKind::Error, "Couldn't save the password", Some(err), cx);
-                        }
+                        ws.toast_on_error(kept, "Couldn't save the password", cx);
                     }
                     ws.database.update(cx, |v, cx| v.expand_connection(&id, cx));
                     if let Some((editor, scope)) = then.and_then(|w| Some((w.editor.upgrade()?, w.scope))) {
@@ -740,9 +748,8 @@ impl Workspace {
         cx.spawn_in(window, async move |ws, cx| {
             if answer.await == Ok(0) {
                 ws.update(cx, |ws, cx| {
-                    if let Err(err) = ws.db_model(cx).update(cx, |m, cx| m.remove(&id, cx)) {
-                        ws.toast(ToastKind::Error, "Couldn't delete the connection", Some(err), cx);
-                    }
+                    let removed = ws.db_model(cx).update(cx, |m, cx| m.remove(&id, cx));
+                    ws.toast_on_error(removed, "Couldn't delete the connection", cx);
                 })
                 .ok();
             }

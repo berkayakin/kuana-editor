@@ -2,7 +2,64 @@
 
 use super::*;
 
+/// How many recent files the Welcome screen lists.
+const WELCOME_FILES: usize = 5;
+
+/// What the Welcome screen shows of its recent projects and files that
+/// takes the disk: which projects are gone, the recent files still there,
+/// and the projects' other folders (`state.json`). Checked in the
+/// background whenever those lists change, never while drawing: a project on
+/// a network drive that's gone can keep a check waiting.
+#[derive(Default)]
+pub(super) struct WelcomeDisk {
+    /// The recent projects and files it was checked for.
+    checked: Option<(Vec<PathBuf>, Vec<PathBuf>)>,
+    /// Being checked now.
+    checking: Option<(Vec<PathBuf>, Vec<PathBuf>)>,
+    pub missing: HashSet<PathBuf>,
+    pub files: Vec<PathBuf>,
+    pub folders: HashMap<PathBuf, Vec<PathBuf>>,
+}
+
+/// What `WelcomeDisk` holds, as the Welcome screen reads it.
+struct WelcomeShown {
+    missing: HashSet<PathBuf>,
+    files: Vec<PathBuf>,
+    folders: HashMap<PathBuf, Vec<PathBuf>>,
+}
+
 impl Workspace {
+    /// What's known of the recent lists on disk; starts checking them again
+    /// when they changed (the screen draws again once that's done).
+    fn welcome_disk(&self, cx: &mut Context<Self>) -> WelcomeShown {
+        let lists = (self.recent_projects.clone(), self.recent.clone());
+        let mut disk = self.welcome_disk.borrow_mut();
+        if disk.checked.as_ref() != Some(&lists) && disk.checking.as_ref() != Some(&lists) {
+            disk.checking = Some(lists.clone());
+            let (projects, files) = lists.clone();
+            let job = cx.background_executor().spawn(async move {
+                let missing: HashSet<PathBuf> = projects.into_iter().filter(|p| !p.exists()).collect();
+                let files: Vec<PathBuf> = files.into_iter().filter(|p| p.is_file()).take(WELCOME_FILES).collect();
+                (missing, files, SessionState::load().project_folders)
+            });
+            cx.spawn(async move |ws, cx| {
+                let (missing, files, folders) = job.await;
+                ws.update(cx, |ws, cx| {
+                    let mut disk = ws.welcome_disk.borrow_mut();
+                    // A newer check is on its way: this one's lists are old.
+                    if disk.checking.as_ref() != Some(&lists) {
+                        return;
+                    }
+                    *disk = WelcomeDisk { checked: Some(lists), checking: None, missing, files, folders };
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+        WelcomeShown { missing: disk.missing.clone(), files: disk.files.clone(), folders: disk.folders.clone() }
+    }
+
     /// A project's editor area with no file open: the quickest ways to open
     /// one, each clickable with its shortcut, like JetBrains' empty editor.
     pub(super) fn render_no_open_files(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -52,6 +109,7 @@ impl Workspace {
 
     pub(super) fn render_welcome(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx).clone();
+        let disk = self.welcome_disk(cx);
         // Lay out for the space the welcome screen actually gets.
         let sidebar = if self.show_sidebar { self.shown_sidebar_width() } else { px(0.) };
         let available = window.viewport_size().width - sidebar;
@@ -191,14 +249,14 @@ impl Workspace {
                     .child(div().text_size(px(12.)).text_color(theme.text_dim).child("Folders you open or clone show up here")),
             );
         } else {
-            let folders = SessionState::load().project_folders;
+            let folders = disk.folders.clone();
             let list = self.recent_projects.iter().enumerate().map(|(ix, path)| {
                 let name = crate::state::recent_project_name(path, &folders);
                 // The avatar is the first folder's; a badge counts the others.
                 let others = folders.get(path).map_or(0, Vec::len);
                 let parent = path.parent().map(clone_dialog::display_path).unwrap_or_default();
                 let current = self.primary_folder() == Some(path.as_path());
-                let missing = !path.exists();
+                let missing = disk.missing.contains(path);
                 let group = SharedString::from(format!("recent-{ix}"));
                 let color = monogram_color(&folder_name(path), &theme);
                 let open = path.clone();
@@ -278,7 +336,7 @@ impl Workspace {
             });
             recent = recent.child(card(&theme).p_1().children(list));
         }
-        let files: Vec<PathBuf> = self.recent.iter().filter(|p| p.is_file()).take(5).cloned().collect();
+        let files = disk.files.clone();
         if !files.is_empty() {
             recent = recent.child(div().h(px(8.))).child(section_label("Recent Files", &theme)).child(
                 card(&theme).p_1().children(files.into_iter().enumerate().map(|(ix, path)| {

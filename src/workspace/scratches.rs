@@ -73,10 +73,12 @@ impl Workspace {
                     ws.close_modal(window, cx);
                     ws.confirm_trash(path, window, cx);
                 } else {
-                    ws.move_to_trash(&path, window, cx);
-                    let choices = scratch_choices();
-                    picker.update(cx, |p, cx| p.refill_choices(choices, cx));
-                    window.focus(&picker.focus_handle(cx));
+                    let picker = picker.clone();
+                    ws.move_to_trash_then(&path, window, cx, move |_, window, cx| {
+                        let choices = scratch_choices();
+                        picker.update(cx, |p, cx| p.refill_choices(choices, cx));
+                        window.focus(&picker.focus_handle(cx));
+                    });
                 }
             }
             PickerEvent::Dismissed => ws.close_modal(window, cx),

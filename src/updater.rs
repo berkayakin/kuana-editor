@@ -52,6 +52,8 @@ enum State {
     /// Downloaded and verified, waiting for a restart; checked again against
     /// `sha256` right before it's unpacked.
     Ready { version: String, archive: PathBuf, sha256: String },
+    /// Being unpacked and swapped in (Restart to Update), in the background.
+    Installing { version: String },
     /// Swapped in; it runs from the next start.
     Installed { version: String },
 }
@@ -119,7 +121,7 @@ pub fn init(cx: &mut App) {
 /// The version waiting for a restart, if any.
 pub fn pending_version(cx: &App) -> Option<&str> {
     match &cx.try_global::<Updater>()?.state {
-        State::Ready { version, .. } | State::Installed { version } => Some(version),
+        State::Ready { version, .. } | State::Installing { version } | State::Installed { version } => Some(version),
         State::Idle | State::Checking => None,
     }
 }
@@ -132,7 +134,7 @@ pub fn check(cx: &mut App) -> Task<Result<Check, String>> {
     }
     match &cx.global::<Updater>().state {
         State::Checking => return Task::ready(Err("Kuana is already checking for updates.".into())),
-        State::Installed { version } => return Task::ready(Ok(Check::Ready(version.clone()))),
+        State::Installing { version } | State::Installed { version } => return Task::ready(Ok(Check::Ready(version.clone()))),
         State::Idle | State::Ready { .. } => {}
     }
     let previous = cx.global::<Updater>().state.clone();
@@ -154,25 +156,46 @@ pub fn check(cx: &mut App) -> Task<Result<Check, String>> {
 
 /// Installs the downloaded update and quits; the new version starts once
 /// Kuana has exited. If quitting is cancelled, it starts next time instead.
-pub fn restart(cx: &mut App) -> Result<(), String> {
+/// Unpacking and swapping the app run in the background (seconds of disk
+/// work, an unpacking program to wait for).
+pub fn restart(cx: &mut App) -> Task<Result<(), String>> {
     let state = cx.global::<Updater>().state.clone();
     match state {
         State::Ready { version, archive, sha256 } => {
-            let installed = install(&archive, &sha256);
-            if installed.is_err() {
-                // The next check downloads it again if it changed.
-                cx.update_global(|u: &mut Updater, _| u.state = State::Idle);
-            }
-            installed?;
-            std::fs::remove_file(&archive).ok();
-            cx.update_global(|u: &mut Updater, _| u.state = State::Installed { version });
+            cx.update_global(|u: &mut Updater, _| u.state = State::Installing { version: version.clone() });
+            let job = cx.background_executor().spawn(async move {
+                install(&archive, &sha256)?;
+                std::fs::remove_file(&archive).ok();
+                Ok::<_, String>(())
+            });
+            cx.spawn(async move |cx| {
+                if let Err(err) = job.await {
+                    // The next check downloads it again if it changed.
+                    cx.update_global(|u: &mut Updater, _| u.state = State::Idle).ok();
+                    return Err(err);
+                }
+                cx.update(|cx| {
+                    cx.update_global(|u: &mut Updater, _| u.state = State::Installed { version });
+                    quit_to_relaunch(cx);
+                })
+                .ok();
+                Ok(())
+            })
         }
-        State::Installed { .. } => {}
-        State::Idle | State::Checking => return Err("There's no update to install yet.".into()),
+        State::Installed { .. } => {
+            quit_to_relaunch(cx);
+            Task::ready(Ok(()))
+        }
+        // Already on its way.
+        State::Installing { .. } => Task::ready(Ok(())),
+        State::Idle | State::Checking => Task::ready(Err("There's no update to install yet.".into())),
     }
+}
+
+/// Quits, starting the installed version once Kuana has exited.
+fn quit_to_relaunch(cx: &mut App) {
     cx.update_global(|u: &mut Updater, _| u.relaunch = true);
     cx.defer(crate::workspace::quit);
-    Ok(())
 }
 
 // ---- Checking and downloading ---------------------------------------------------

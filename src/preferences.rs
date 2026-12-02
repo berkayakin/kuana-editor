@@ -2661,7 +2661,8 @@ impl Preferences {
             if answer.await != Ok(0) {
                 return;
             }
-            let result = extensions::uninstall(&extension.path);
+            let path = extension.path.clone();
+            let result = cx.background_executor().spawn(async move { extensions::uninstall(&path) }).await;
             this.update(cx, |this, cx| {
                 this.extension_status = Some(match result {
                     Ok(()) => (false, format!("Removed {}", extension.name)),

@@ -656,14 +656,16 @@ impl Workspace {
             if !confirmed.await {
                 return;
             }
-            this.update_in(cx, |ws, window, cx| {
-                for rel in &blockers {
-                    if let Err(err) = crate::file_history::move_to_trash(&repo.join(rel)) {
-                        ws.toast(ToastKind::Error, format!("Couldn't move {rel} to the {}", trash_name()), Some(err.to_string()), cx);
-                        return;
-                    }
-                }
-                ws.execute_git(GitOp::Unstash { index, pop }, window, cx);
+            // Off the UI thread: the system's Trash can wait on other processes.
+            let failed = cx
+                .background_executor()
+                .spawn(async move {
+                    blockers.iter().find_map(|rel| crate::file_history::move_to_trash(&repo.join(rel)).err().map(|err| (rel.clone(), err)))
+                })
+                .await;
+            this.update_in(cx, |ws, window, cx| match failed {
+                Some((rel, err)) => ws.toast(ToastKind::Error, format!("Couldn't move {rel} to the {}", trash_name()), Some(err.to_string()), cx),
+                None => ws.execute_git(GitOp::Unstash { index, pop }, window, cx),
             })
             .ok();
         })

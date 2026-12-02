@@ -409,15 +409,40 @@ pub fn update_recent_projects(f: impl FnOnce(&mut Vec<PathBuf>), cx: &mut App) -
     let mut projects = before.clone();
     f(&mut projects);
     projects.truncate(MAX_RECENT_PROJECTS);
-    // What the user removed from the jump list goes from here too.
-    let removed = crate::cli::show_recent_projects(&projects, cx);
-    projects.retain(|p| !removed.contains(p));
     if projects != before {
         let list = projects.clone();
         SessionState::change_soon("recent_projects", 0, move |state| state.recent_projects = list.clone());
         crate::state::write_soon(cx).detach();
     }
+    show_recent_projects_soon(projects.clone(), cx);
     projects
+}
+
+/// Lists the recent projects that exist in the Dock menu / jump list. Which
+/// exist is checked in the background: a folder on a network drive that's
+/// gone can take long to answer. What the user removed from the jump list
+/// goes from Kuana's list too.
+fn show_recent_projects_soon(projects: Vec<PathBuf>, cx: &mut App) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // The newest call's list wins, whichever check ends first.
+    static LATEST: AtomicUsize = AtomicUsize::new(0);
+    let this = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
+    let existing = cx.background_executor().spawn(async move { projects.into_iter().filter(|p| p.is_dir()).collect::<Vec<_>>() });
+    cx.spawn(async move |cx| {
+        let existing = existing.await;
+        if LATEST.load(Ordering::Relaxed) != this {
+            return;
+        }
+        cx.update(|cx| {
+            let removed = crate::cli::show_recent_projects(&existing, cx);
+            if !removed.is_empty() {
+                SessionState::change_soon("recent_projects", 0, move |state| state.recent_projects.retain(|p| !removed.contains(p)));
+                crate::state::write_soon(cx).detach();
+            }
+        })
+        .ok();
+    })
+    .detach();
 }
 
 
