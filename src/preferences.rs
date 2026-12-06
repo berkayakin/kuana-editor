@@ -177,6 +177,7 @@ enum Setting {
     AgentNotifications,
     AgentKeepAwake,
     AgentFontSize,
+    AiActions,
     DictationLanguage,
     VimMode,
     AutoSave,
@@ -238,6 +239,7 @@ impl Setting {
         Setting::AgentNotifications,
         Setting::AgentKeepAwake,
         Setting::AgentFontSize,
+        Setting::AiActions,
         Setting::DictationLanguage,
         Setting::VimMode,
         Setting::TodoPatterns,
@@ -276,7 +278,7 @@ impl Setting {
             Setting::TabSize | Setting::HardTabs | Setting::LinkedEditing | Setting::CursorBlink | Setting::SoftWrap => Page::Editor,
             Setting::Rulers | Setting::ShowWhitespace | Setting::InlayHints | Setting::InlineValues | Setting::DocumentColors | Setting::SemanticTokens | Setting::CodeLens | Setting::VimMode | Setting::TodoPatterns | Setting::OpenFolderIn | Setting::PreviewTabs => Page::Editor,
             Setting::Minimap | Setting::MinimapWidth => Page::Editor,
-            Setting::EditPredictions | Setting::ClaudeCode | Setting::GeminiCli | Setting::AgentNotifications | Setting::AgentKeepAwake | Setting::AgentFontSize | Setting::DictationLanguage => Page::Ai,
+            Setting::EditPredictions | Setting::ClaudeCode | Setting::GeminiCli | Setting::AgentNotifications | Setting::AgentKeepAwake | Setting::AgentFontSize | Setting::AiActions | Setting::DictationLanguage => Page::Ai,
             Setting::AutoSave
             | Setting::AutoSaveDelay
             | Setting::FormatOnSave
@@ -314,6 +316,7 @@ impl Setting {
             Setting::EditPredictions => "Edit predictions",
             Setting::ClaudeCode | Setting::GeminiCli => "Terminal agents",
             Setting::AgentNotifications | Setting::AgentKeepAwake | Setting::AgentFontSize => "Sessions",
+            Setting::AiActions => "Menus",
             Setting::DictationLanguage => "Dictation",
             Setting::VimMode => "Vim",
             Setting::TodoPatterns => "TODO",
@@ -370,6 +373,7 @@ impl Setting {
             Setting::MinimapWidth => "Width",
             Setting::EditPredictions => "Suggestions from",
             Setting::ClaudeCode => "Connect to Claude Code",
+            Setting::AiActions => "AI actions in the editor's menu",
             Setting::GeminiCli => "Connect to Gemini CLI",
             Setting::AgentNotifications => "Notify me",
             Setting::AgentKeepAwake => "Keep the computer awake",
@@ -447,6 +451,9 @@ impl Setting {
             Setting::AgentNotifications => {
                 "A system notification when a session finishes or needs your answer while you're in another window or app; clicking it takes you back to the session."
             }
+            Setting::AiActions => {
+                "Inline Assist, Explain, Ask and Fix with Agent in the editor's right-click menu, under AI. They show only once a model is chosen or an agent is installed."
+            }
             Setting::AgentKeepAwake => "While a session works, the computer doesn't fall asleep from being idle. The display may still turn off.",
             Setting::AgentFontSize => "A session's messages, answers, steps and composer; the rest of the window keeps its own size.",
             Setting::DictationLanguage if cfg!(target_os = "linux") => {
@@ -514,6 +521,7 @@ impl Setting {
             Setting::MinimapWidth => "minimap width size pixels",
             Setting::EditPredictions => "ai copilot github edit predictions inline suggestions ghost text completion autocomplete llm",
             Setting::ClaudeCode => "ai claude code anthropic agent ide integration terminal selection diagnostics",
+            Setting::AiActions => "ai actions context menu right click inline assist explain ask fix agent hide show",
             Setting::GeminiCli => "ai gemini cli google agent ide companion integration terminal selection diff",
             Setting::AgentNotifications => "ai agent session notification notify alert finished done needs answer permission dock badge",
             Setting::AgentKeepAwake => "ai agent session keep awake sleep caffeinate power idle prevent",
@@ -2005,6 +2013,7 @@ impl Preferences {
             Setting::GeminiCli => self.switch_with_default("pref-gemini-cli", "gemini_cli_integration", settings.gemini_cli_integration, true, cx),
             Setting::AgentNotifications => self.switch_with_default("pref-agent-notify", "agent_notifications", settings.agent_notifications, true, cx),
             Setting::AgentKeepAwake => self.switch_with_default("pref-agent-awake", "agent_keep_awake", settings.agent_keep_awake, true, cx),
+            Setting::AiActions => self.switch_with_default("pref-ai-actions", "show_ai_actions", settings.show_ai_actions, true, cx),
             Setting::DictationLanguage => {
                 const SYSTEM: &str = "The system's language";
                 let current = settings.dictation.as_ref().and_then(|d| d.language.clone());
@@ -3297,6 +3306,7 @@ fn setting_key(setting: Setting) -> &'static str {
         Setting::AgentNotifications => "agent_notifications",
         Setting::AgentKeepAwake => "agent_keep_awake",
         Setting::AgentFontSize => "agent_font_size",
+        Setting::AiActions => "show_ai_actions",
         Setting::DictationLanguage => "dictation",
         Setting::VimMode => "vim_mode",
         Setting::AutoSave => "auto_save",

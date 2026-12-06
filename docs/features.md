@@ -67,6 +67,8 @@ Everything Kuana does, in one list. Each area has its own page with the details.
   lines keep their shape at the caret's indentation), line/block comments, move/duplicate/join/delete lines;
   in an embedded language (JavaScript in `<script>`, a Markdown code fence) these follow that language
 - Matching-bracket highlight (ignores brackets in strings and comments) and an editor right-click menu
+  whose less used actions sit in submenus (Go To, Refactor, Copy Path, Selection, AI, Git, Local History
+  and Compare), opened by hovering, → or Enter
 - Soft wrap that keeps indentation, on by default for Markdown and plain text (View → Soft-Wrap
   toggles it per file)
 - Markdown preview: the button at the top right of a Markdown file (or **Toggle Markdown Preview**,
