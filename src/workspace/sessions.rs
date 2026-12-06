@@ -435,9 +435,26 @@ fn show_recent_projects_soon(projects: Vec<PathBuf>, cx: &mut App) {
         }
         cx.update(|cx| {
             let removed = crate::cli::show_recent_projects(&existing, cx);
-            if !removed.is_empty() {
-                SessionState::change_soon("recent_projects", 0, move |state| state.recent_projects.retain(|p| !removed.contains(p)));
-                crate::state::write_soon(cx).detach();
+            if removed.is_empty() {
+                return;
+            }
+            // The whole list again, under the same key: a change waiting
+            // under it (the list `update_recent_projects` just set) would
+            // otherwise be replaced by a removal alone. `load` has it applied.
+            let mut list = SessionState::load().recent_projects;
+            list.retain(|p| !removed.contains(p));
+            let set = list.clone();
+            SessionState::change_soon("recent_projects", 0, move |state| state.recent_projects = set.clone());
+            crate::state::write_soon(cx).detach();
+            for handle in cx.windows() {
+                if let Some(workspace) = handle.downcast::<Workspace>() {
+                    workspace
+                        .update(cx, |ws, _, cx| {
+                            ws.recent_projects = list.clone();
+                            cx.notify();
+                        })
+                        .ok();
+                }
             }
         })
         .ok();

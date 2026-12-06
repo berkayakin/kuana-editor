@@ -250,8 +250,19 @@ pub fn saved_password(id: &str) -> Option<String> {
     }
     // Not under the lock: the keychain may be waiting for the user.
     let password = keyring::Entry::new(KEYCHAIN_SERVICE, id).ok().and_then(|e| e.get_password().ok());
-    note_password(id, password.clone());
-    password
+    remember_read(&PASSWORDS, id, password)
+}
+
+/// Keeps what a keychain read found for `id`, unless something was noted
+/// while it waited (a password saved meanwhile is newer), and gives the
+/// value kept.
+fn remember_read(
+    cache: &std::sync::Mutex<Option<std::collections::HashMap<String, Option<String>>>>,
+    id: &str,
+    read: Option<String>,
+) -> Option<String> {
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get_or_insert_with(std::collections::HashMap::new).entry(id.to_string()).or_insert(read).clone()
 }
 
 /// Blocking: off the UI thread (`note_password` first).
@@ -525,6 +536,16 @@ pub fn is_sql_path(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A keychain read that ends after a password was saved keeps the saved
+    /// one; with nothing noted, it's what the read found.
+    #[test]
+    fn a_late_keychain_read_keeps_a_newer_password() {
+        note_password("late-read", Some("new".into()));
+        assert_eq!(remember_read(&PASSWORDS, "late-read", Some("old".into())).as_deref(), Some("new"));
+        assert_eq!(saved_password("late-read").as_deref(), Some("new"));
+        assert_eq!(remember_read(&PASSWORDS, "first-read", Some("found".into())).as_deref(), Some("found"));
+    }
 
     /// Connections saved before there were other databases are Oracle's;
     /// a new kind reads back as itself.

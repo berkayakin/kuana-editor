@@ -267,8 +267,9 @@ pub mod keys {
         // doesn't come back with every request; saving a key in Settings → AI
         // replaces it.
         let key = keyring::Entry::new(SERVICE, provider).ok().and_then(|e| e.get_password().ok()).filter(|k| !k.trim().is_empty());
-        remember(provider, key.clone());
-        key
+        // A key saved while the keychain waited is newer: it stays.
+        let mut saved = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+        saved.get_or_insert_with(HashMap::new).entry(provider.to_string()).or_insert(key).clone()
     }
 
     pub fn save(provider: &str, key: &str) -> Result<(), String> {
