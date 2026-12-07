@@ -28,6 +28,7 @@ impl Workspace {
                 let Some((mut session, text)) = item.read(cx).session(cx) else { continue };
                 session.pane = pane_ix;
                 session.pinned = pane.is_pinned(item.entity_id());
+                session.preview = pane.is_preview(item.entity_id());
                 if ix == pane.active_ix() {
                     active_in_pane = count;
                     if *entity == self.active_pane {
@@ -170,13 +171,13 @@ impl Workspace {
             }
         };
         let focused = items.get(session.active).cloned().flatten();
-        let mut by_pane: Vec<Vec<(Option<PaneItem>, bool)>> = vec![Vec::new(); node.pane_count()];
+        let mut by_pane: Vec<Vec<(Option<PaneItem>, bool, bool)>> = vec![Vec::new(); node.pane_count()];
         for ((tab, item), pane) in session.tabs.into_iter().zip(items).zip(pane_of) {
             if let Some(path) = tab.path.filter(|_| item.is_some() && tab.kind != TabKind::MarkdownPreview) {
                 self.recent.retain(|p| p != &path);
                 self.recent.insert(0, path);
             }
-            by_pane[pane].push((item, tab.pinned));
+            by_pane[pane].push((item, tab.pinned, tab.preview));
         }
         self.recent.truncate(50);
         // Panes whose tabs didn't come back (their files are gone) are left
@@ -184,7 +185,7 @@ impl Workspace {
         let before = self.center.panes();
         let tree = PaneTree::restore(&node, &mut |number, active| {
             let tabs = std::mem::take(&mut by_pane[number]);
-            if tabs.iter().all(|(item, _)| item.is_none()) {
+            if tabs.iter().all(|(item, ..)| item.is_none()) {
                 return None;
             }
             let pane = self.new_pane(window, cx);
@@ -192,13 +193,19 @@ impl Workspace {
             // The current tab, counted among the saved ones; else the closest
             // one before it that came back.
             let mut current = None;
-            for (ix, (item, pinned)) in tabs.into_iter().enumerate() {
+            for (ix, (item, pinned, preview)) in tabs.into_iter().enumerate() {
                 let Some(item) = item else { continue };
                 if ix <= active || current.is_none() {
                     current = Some(item.entity_id());
                 }
+                let id = item.entity_id();
                 let at = self.insert_tab(item, pinned, window, cx);
-                pane.update(cx, |p, cx| p.set_active(at, cx));
+                pane.update(cx, |p, cx| {
+                    p.set_active(at, cx);
+                    if preview {
+                        p.set_preview(id, cx);
+                    }
+                });
             }
             pane.update(cx, |p, cx| {
                 if let Some(ix) = current.and_then(|id| p.position(id)) {

@@ -20,6 +20,13 @@ split commands. Pinned tabs stay first, show a pin (click it to unpin) and are k
 Others / Close All. The panes, as rows and columns, their tabs, sizes and pins come back with the
 project.
 
+A click on a file in the tree opens it in a **preview tab**, its name in italics: clicking another
+file replaces it, so browsing a project leaves one tab per pane rather than a tab per file glanced
+at. The tab stays (a tab like any other) once you edit the file, double-click it in the tree or
+double-click the tab, pin it, split it, or choose Keep Tab Open from its menu. Enter in the tree
+and files opened any other way (Go to File, a link, a search result) get a tab that stays.
+`preview_tabs: false` (Settings → Editor → Tabs) makes every click open a tab.
+
 ## Zen mode
 
 **Toggle Zen Mode** (View → Zen Mode, or Find Action) hides everything but the editor: the

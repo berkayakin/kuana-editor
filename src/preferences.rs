@@ -137,6 +137,7 @@ impl Page {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Setting {
     OpenFolderIn,
+    PreviewTabs,
     FollowSystemTheme,
     Theme,
     IconTheme,
@@ -198,7 +199,7 @@ enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 59] = [
+    const ALL: [Setting; 60] = [
         Setting::FollowSystemTheme,
         Setting::Theme,
         Setting::IconTheme,
@@ -241,6 +242,7 @@ impl Setting {
         Setting::VimMode,
         Setting::TodoPatterns,
         Setting::OpenFolderIn,
+        Setting::PreviewTabs,
         Setting::AutoSave,
         Setting::AutoSaveDelay,
         Setting::FormatOnSave,
@@ -272,7 +274,7 @@ impl Setting {
             Setting::BaseKeymap => Page::Keymap,
             Setting::FontFamily | Setting::FontSize | Setting::LineHeight => Page::Editor,
             Setting::TabSize | Setting::HardTabs | Setting::LinkedEditing | Setting::CursorBlink | Setting::SoftWrap => Page::Editor,
-            Setting::Rulers | Setting::ShowWhitespace | Setting::InlayHints | Setting::InlineValues | Setting::DocumentColors | Setting::SemanticTokens | Setting::CodeLens | Setting::VimMode | Setting::TodoPatterns | Setting::OpenFolderIn => Page::Editor,
+            Setting::Rulers | Setting::ShowWhitespace | Setting::InlayHints | Setting::InlineValues | Setting::DocumentColors | Setting::SemanticTokens | Setting::CodeLens | Setting::VimMode | Setting::TodoPatterns | Setting::OpenFolderIn | Setting::PreviewTabs => Page::Editor,
             Setting::Minimap | Setting::MinimapWidth => Page::Editor,
             Setting::EditPredictions | Setting::ClaudeCode | Setting::GeminiCli | Setting::AgentNotifications | Setting::AgentKeepAwake | Setting::AgentFontSize | Setting::DictationLanguage => Page::Ai,
             Setting::AutoSave
@@ -316,6 +318,7 @@ impl Setting {
             Setting::VimMode => "Vim",
             Setting::TodoPatterns => "TODO",
             Setting::OpenFolderIn => "Projects",
+            Setting::PreviewTabs => "Tabs",
             Setting::AutoSave | Setting::AutoSaveDelay => "Auto-save",
             Setting::FormatOnSave | Setting::TrimWhitespace | Setting::FinalNewline => "On save",
             Setting::TerminalFontFamily | Setting::TerminalFontSize => "Font",
@@ -354,6 +357,7 @@ impl Setting {
             Setting::Rulers => "Rulers",
             Setting::TodoPatterns => "TODO patterns",
             Setting::OpenFolderIn => "Open a folder",
+            Setting::PreviewTabs => "Preview tabs",
             Setting::ShowWhitespace => "Show whitespace",
             Setting::InlayHints => "Inlay hints",
             Setting::InlineValues => "Inline values while debugging",
@@ -417,6 +421,9 @@ impl Setting {
             Setting::SoftWrap => "Wrap long lines at the edge of the editor. Markdown and plain text wrap either way.",
             Setting::Rulers => "Columns for vertical guides, e.g. 80, 120. Empty uses .editorconfig's max_line_length.",
             Setting::OpenFolderIn => "What Open… does with a folder while a project is open: ask, open it in a new window or this one, or add it to the project.",
+            Setting::PreviewTabs => {
+                "A click in the file tree opens the file in a preview tab, its name in italics, which the next click replaces. A double click, an edit or a double click on the tab keeps it open."
+            }
             Setting::TodoPatterns => "Words that make a comment a TODO item, in any case, e.g. TODO, FIXME. Listed by Show TODO and highlighted in the editor.",
             Setting::ShowWhitespace => "Mark spaces with dots and tabs with lines.",
             Setting::InlayHints => "Types and parameter names from the language server, shown in the code.",
@@ -494,6 +501,7 @@ impl Setting {
             Setting::Rulers => "ruler guide column line length margin 80",
             Setting::TodoPatterns => "todo fixme hack xxx comments tasks patterns",
             Setting::OpenFolderIn => "open folder project window new add multi root workspace folders ask",
+            Setting::PreviewTabs => "preview tab italic single click file tree replace temporary transient keep open",
             Setting::ShowWhitespace => "whitespace spaces tabs invisible characters dots render",
             Setting::InlayHints => "inlay hints types parameters names language server",
             Setting::InlineValues => "inline values debugger debug variables paused breakpoint",
@@ -1930,6 +1938,7 @@ impl Preferences {
                     this.write(Settings::set_open_folder_in(OpenFolderIn::ALL[ix]), cx);
                 })
             }
+            Setting::PreviewTabs => self.switch_with_default("pref-preview-tabs", "preview_tabs", settings.preview_tabs, true, cx),
             Setting::SidebarDock => {
                 let current = settings.sidebar_dock();
                 let options = SidebarDock::ALL.iter().map(|d| (sidebar_dock_label(*d).into(), *d == current)).collect();
@@ -3271,6 +3280,7 @@ fn setting_key(setting: Setting) -> &'static str {
         Setting::Rulers => "rulers",
         Setting::TodoPatterns => "todo_patterns",
         Setting::OpenFolderIn => "open_folder_in",
+        Setting::PreviewTabs => "preview_tabs",
         Setting::ShowWhitespace => "show_whitespace",
         Setting::InlayHints => "inlay_hints",
         Setting::InlineValues => "inline_values",

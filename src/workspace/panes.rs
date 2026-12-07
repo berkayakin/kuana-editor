@@ -25,6 +25,10 @@ impl Workspace {
             return;
         }
         let shown = self.active_item(cx);
+        // A file split to see it twice is one to keep: not a preview tab.
+        if let Some(item) = &shown {
+            source.update(cx, |p, cx| p.keep(item.entity_id(), cx));
+        }
         let pane = self.new_pane(window, cx);
         self.center.split(&source, pane.clone(), side);
         self.active_pane = pane;
@@ -127,7 +131,7 @@ impl Workspace {
 
     /// Makes `pane` the current one, with the keyboard in its current tab
     /// (in the workspace when it has none).
-    fn focus_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn focus_pane(&mut self, pane: &Entity<Pane>, window: &mut Window, cx: &mut Context<Self>) {
         self.active_pane = pane.clone();
         match pane.read(cx).active_item().cloned() {
             Some(item) => self.activate_item(&item, window, cx),
@@ -175,6 +179,11 @@ impl Workspace {
                 self.schedule_session_save(cx);
                 return;
             }
+            TabAction::KeepOpen => {
+                pane.update(cx, |p, cx| p.keep(item.entity_id(), cx));
+                self.schedule_session_save(cx);
+                return;
+            }
             TabAction::SelectInTree => {
                 self.activate_item(item, window, cx);
                 self.select_opened_file(&SelectOpenedFile, window, cx);
@@ -196,7 +205,10 @@ impl Workspace {
     }
 
     pub(super) fn open_tab_menu(&mut self, item: PaneItem, position: gpui::Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let pinned = self.locate(item.entity_id(), cx).is_some_and(|(pane, _)| pane.read(cx).is_pinned(item.entity_id()));
+        let (pinned, preview) = self.locate(item.entity_id(), cx).map_or((false, false), |(pane, _)| {
+            let pane = pane.read(cx);
+            (pane.is_pinned(item.entity_id()), pane.is_preview(item.entity_id()))
+        });
         let path = item.path(cx);
         let mut entries = Vec::new();
         let mut actions = Vec::new();
@@ -210,6 +222,9 @@ impl Workspace {
         add(MenuEntry::text("Close All"), tab(TabAction::CloseAll));
         add(MenuEntry::text("Close Tabs to the Right"), tab(TabAction::CloseToTheRight));
         add(MenuEntry::Separator, None);
+        if preview {
+            add(MenuEntry::item("Keep Tab Open", Icon::Check), tab(TabAction::KeepOpen));
+        }
         add(MenuEntry::item(if pinned { "Unpin Tab" } else { "Pin Tab" }, Icon::Pin), tab(TabAction::TogglePin));
         add(MenuEntry::Separator, None);
         add(
