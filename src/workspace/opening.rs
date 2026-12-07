@@ -30,6 +30,18 @@ enum Nav {
     From(Option<Place>),
 }
 
+/// What the file's tab is to be, for a click in the file tree.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum TabMode {
+    /// As it is: a new tab is a tab like any other, a preview tab stays one.
+    Usual,
+    /// A new tab is the pane's preview tab, in place of the one before
+    /// (unless that one was edited meanwhile).
+    Preview,
+    /// The tab stays: a preview tab becomes a tab like any other.
+    Keep,
+}
+
 /// One request to open a file.
 struct Opening {
     /// As text even if it looks binary (Open Anyway).
@@ -37,6 +49,7 @@ struct Opening {
     nav: Nav,
     /// The pane that was current when it was asked for: a new tab goes there.
     pane: WeakEntity<Pane>,
+    mode: TabMode,
     then: Option<Then>,
 }
 
@@ -100,6 +113,21 @@ impl Workspace {
         self.start_opening(path, Nav::Plain, Some(Box::new(then)), window, cx);
     }
 
+    /// Opens a file from the file tree: in the pane's preview tab (`Preview`,
+    /// with `preview_tabs` on), or for good (`Keep`); then as `open_path_then`.
+    pub(super) fn open_from_tree(
+        &mut self,
+        path: PathBuf,
+        mode: TabMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<&Entity<Editor>>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let mode = if mode == TabMode::Preview && !Settings::get(cx).preview_tabs() { TabMode::Usual } else { mode };
+        let opening = Opening { anyway: false, nav: Nav::Plain, pane: self.active_pane.downgrade(), mode, then: Some(Box::new(then)) };
+        self.open_with(path, opening, window, cx);
+    }
+
     /// Opens a file as a navigation (see `navigate`): `go` runs in its editor
     /// once the text is there, and the place left can be gone back to.
     pub(super) fn navigate_to(
@@ -152,7 +180,7 @@ impl Workspace {
     }
 
     fn start_opening(&mut self, path: PathBuf, nav: Nav, then: Option<Then>, window: &mut Window, cx: &mut Context<Self>) {
-        let opening = Opening { anyway: false, nav, pane: self.active_pane.downgrade(), then };
+        let opening = Opening { anyway: false, nav, pane: self.active_pane.downgrade(), mode: TabMode::Usual, then };
         self.open_with(path, opening, window, cx);
     }
 
@@ -221,7 +249,7 @@ impl Workspace {
 
     /// Shows a file's tab (`new`: adds it first) and runs what waited for it.
     fn show_opened(&mut self, item: PaneItem, new: bool, opening: Opening, window: &mut Window, cx: &mut Context<Self>) {
-        let Opening { nav, pane, then, .. } = opening;
+        let Opening { nav, pane, mode, then, .. } = opening;
         let quiet = !matches!(nav, Nav::Plain);
         if quiet {
             self.nav.pause();
@@ -230,9 +258,20 @@ impl Workspace {
             if let Some(pane) = pane.upgrade().filter(|pane| self.center.panes().contains(pane)) {
                 self.active_pane = pane;
             }
-            self.add_tab(item.clone(), window, cx);
+            if mode == TabMode::Preview {
+                self.add_preview_tab(item.clone(), window, cx);
+            } else {
+                self.add_tab(item.clone(), window, cx);
+            }
         } else {
             self.activate_item(&item, window, cx);
+            if mode == TabMode::Keep
+                && let Some((pane, _)) = self.locate(item.entity_id(), cx)
+                && pane.read(cx).is_preview(item.entity_id())
+            {
+                pane.update(cx, |p, cx| p.keep(item.entity_id(), cx));
+                self.schedule_session_save(cx);
+            }
         }
         if quiet {
             self.nav.resume();
@@ -278,6 +317,23 @@ impl Workspace {
             let to = self.here(cx);
             self.nav.record(from, to.as_ref());
         }
+    }
+
+    /// Adds `item` to the current pane as its preview tab, in the place of
+    /// the one there was, which closes: unless it has unsaved edits (it was
+    /// kept then, but an edit may not have reached it yet).
+    fn add_preview_tab(&mut self, item: PaneItem, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.active_pane.clone();
+        let old = pane.read(cx).preview().cloned().filter(|old| !old.look(cx).dirty);
+        let at = old.as_ref().and_then(|old| pane.read(cx).position(old.entity_id()));
+        let id = item.entity_id();
+        let ix = self.insert_tab_at(item, false, at, window, cx);
+        self.activate_in(&pane, ix, window, cx);
+        pane.update(cx, |p, cx| p.set_preview(id, cx));
+        if let Some(old) = old {
+            self.close_item(&old, window, cx);
+        }
+        self.schedule_session_save(cx);
     }
 
     /// A file that looks binary opens as text only when asked to (Open

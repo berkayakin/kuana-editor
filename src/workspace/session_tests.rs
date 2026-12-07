@@ -251,3 +251,23 @@ fn save_of_a_restored_tab_before_its_read_lands(cx: &mut TestAppContext) {
     assert_eq!(ws.active_text(cx), "new a\n");
     assert!(!ws.active_dirty(cx));
 }
+
+/// A preview tab comes back as the pane's preview tab.
+#[gpui::test]
+fn a_preview_tab_comes_back_as_one(cx: &mut TestAppContext) {
+    harness::init(cx);
+    let project = TempProject::new(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n")]);
+    let ws = open(cx, &project);
+    ws.open(cx, &project.path("a.txt"));
+    let b = project.path("b.txt");
+    ws.update(cx, |ws, window, cx| ws.open_from_tree(b, TabMode::Preview, window, cx, |_, _, _, _| {}));
+    settle(cx);
+    close(ws, cx);
+
+    let ws = open(cx, &project);
+    assert_eq!(ws.tabs(cx), [["a.txt", "b.txt"]]);
+    let c = project.path("c.txt");
+    ws.update(cx, |ws, window, cx| ws.open_from_tree(c, TabMode::Preview, window, cx, |_, _, _, _| {}));
+    settle(cx);
+    assert_eq!(ws.tabs(cx), [["a.txt", "c.txt"]]);
+}

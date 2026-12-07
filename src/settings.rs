@@ -109,6 +109,9 @@ pub struct Settings {
     pub sidebar_dock: Option<SidebarDock>,
     /// What Open… does with a folder while a project is open.
     pub open_folder_in: Option<OpenFolderIn>,
+    /// A click in the file tree opens a preview tab, which the next click
+    /// replaces: `true` unless set.
+    pub preview_tabs: Option<bool>,
     /// The window's layout: islands and browser-like tabs, or plain areas
     /// between separator lines (`UiStyle`).
     pub ui_style: Option<UiStyle>,
@@ -606,6 +609,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "reduce_visual_effects",
     "sidebar_dock",
     "open_folder_in",
+    "preview_tabs",
     "ui_style",
     "project_avatar",
     "compact_activity_bar",
@@ -861,6 +865,12 @@ impl Settings {
         self.open_folder_in.unwrap_or_default()
     }
 
+    /// Whether a click in the file tree opens a preview tab (`preview_tabs`,
+    /// on unless set).
+    pub fn preview_tabs(&self) -> bool {
+        self.preview_tabs.unwrap_or(true)
+    }
+
     /// Writes what Open… does; the default (ask) removes the key.
     pub fn set_open_folder_in(choice: OpenFolderIn) -> std::io::Result<()> {
         if choice == OpenFolderIn::default() {
@@ -998,6 +1008,7 @@ impl Settings {
             "visual_effects" => self.visual_effects.is_some() || self.reduce_visual_effects.is_some(),
             "sidebar_dock" => self.sidebar_dock.is_some(),
             "open_folder_in" => self.open_folder_in.is_some(),
+            "preview_tabs" => self.preview_tabs.is_some(),
             "ui_style" => self.ui_style.is_some(),
             "project_avatar" => self.project_avatar.is_some(),
             "compact_activity_bar" => self.compact_activity_bar.is_some(),
@@ -1435,6 +1446,10 @@ pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you
   // window, a new window, or add it to the project), "new_window",
   // "this_window" or "add_to_project".
   // "open_folder_in": "ask",
+  // A click in the file tree opens the file in a preview tab (its name in
+  // italics), which the next click replaces; a double click, an edit or a
+  // double click on the tab keeps it open.
+  // "preview_tabs": true,
   // The window's layout: "modern" (rounded islands with gaps between them,
   // browser-like tabs) or "classic" (square areas separated by lines,
   // rectangular tabs).

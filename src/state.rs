@@ -527,6 +527,9 @@ pub struct TabSession {
     pub pane: usize,
     #[serde(skip_serializing_if = "is_false")]
     pub pinned: bool,
+    /// The pane's preview tab (see `preview_tabs`).
+    #[serde(skip_serializing_if = "is_false")]
+    pub preview: bool,
     /// Folded regions as (header row, last hidden row).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folds: Vec<[usize; 2]>,
@@ -658,8 +661,8 @@ mod tests {
             root: "/work/kuana".into(),
             folders: vec!["/work/site".into()],
             tabs: vec![
-                TabSession { kind: TabKind::Editor, path: Some("/work/kuana/a.rs".into()), cursor: 12, top_line: Some(40), unsaved: None, pane: 0, pinned: true, folds: vec![[3, 9]], encoding: Some("windows-1254".into()), agent_session: None },
-                TabSession { kind: TabKind::Editor, path: None, cursor: 0, top_line: None, unsaved: Some("draft".into()), pane: 1, pinned: false, folds: Vec::new(), encoding: None, agent_session: None },
+                TabSession { kind: TabKind::Editor, path: Some("/work/kuana/a.rs".into()), cursor: 12, top_line: Some(40), unsaved: None, pane: 0, pinned: true, preview: false, folds: vec![[3, 9]], encoding: Some("windows-1254".into()), agent_session: None },
+                TabSession { kind: TabKind::Editor, path: None, cursor: 0, top_line: None, unsaved: Some("draft".into()), pane: 1, pinned: false, preview: true, folds: Vec::new(), encoding: None, agent_session: None },
                 TabSession { kind: TabKind::MarkdownPreview, path: Some("/work/kuana/README.md".into()), pane: 1, ..TabSession::default() },
                 TabSession { kind: TabKind::Image, path: Some("/work/kuana/logo.png".into()), pane: 3, ..TabSession::default() },
             ],

@@ -150,6 +150,7 @@ mod saving_tests;
 mod session_tests;
 use self::{
     file_tree::*,
+    opening::TabMode,
     pane::{Pane, PaneChrome, PaneEvent, file_drop_overlay},
     pane_tree::{Axis, Member, PaneTree, Side, SplitId, can_split, pane_toward},
     tab_bar::*,
@@ -659,6 +660,8 @@ enum TabAction {
     CloseAll,
     CloseToTheRight,
     TogglePin,
+    /// A preview tab becomes a tab like any other.
+    KeepOpen,
     SplitRight,
     SplitDown,
     SelectInTree,
@@ -1187,7 +1190,10 @@ impl Workspace {
                 let focus = *focus;
                 // A click shows the file and leaves the keyboard in the tree (typing
                 // searches it), once its tab has it.
-                ws.open_path_then(path.clone(), window, cx, move |ws, _, window, cx| {
+                // A click opens a preview tab, which the next click replaces; a
+                // double click (its second click) or Enter keeps the tab.
+                let mode = if focus { TabMode::Keep } else { TabMode::Preview };
+                ws.open_from_tree(path.clone(), mode, window, cx, move |ws, _, window, cx| {
                     if !focus && ws.active_item(cx).is_some_and(|item| item.focus_handle(cx).is_focused(window)) {
                         window.focus(&ws.tree.focus_handle(cx));
                     }
@@ -1635,6 +1641,11 @@ impl Workspace {
     /// dots, errors), so only a tab that's shown, or whose look changed,
     /// redraws anything.
     fn insert_tab(&mut self, item: PaneItem, pinned: bool, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        self.insert_tab_at(item, pinned, None, window, cx)
+    }
+
+    /// `insert_tab` at `at` (None: after the current tab).
+    fn insert_tab_at(&mut self, item: PaneItem, pinned: bool, at: Option<usize>, window: &mut Window, cx: &mut Context<Self>) -> usize {
         match &item {
             PaneItem::Editor(editor) => self.add_editor(editor, window, cx),
             PaneItem::Diff(diff) => self.add_diff(diff, window, cx),
@@ -1644,7 +1655,7 @@ impl Workspace {
             PaneItem::Image(_) => {}
         }
         self.active_pane.update(cx, |pane, cx| {
-            let at = pane.next_slot();
+            let at = at.unwrap_or_else(|| pane.next_slot());
             pane.insert(item, at, pinned, cx)
         })
     }

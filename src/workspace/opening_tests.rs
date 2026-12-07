@@ -317,3 +317,117 @@ fn a_binary_file_asks_before_opening(cx: &mut TestAppContext) {
     assert_eq!(ws.active_path(cx), Some(project.path("b.bin")));
     assert!(ws.active_text(cx).ends_with("hi"));
 }
+
+/// A click in the file tree, as `TreeEvent::Open` asks: a single click
+/// (a preview tab) or a double click / Enter (a tab that stays).
+fn click(ws: Ws, cx: &mut TestAppContext, path: &Path, mode: TabMode) {
+    let path = path.to_path_buf();
+    ws.update(cx, |ws, window, cx| ws.open_from_tree(path, mode, window, cx, |_, _, _, _| {}));
+    settle(cx);
+}
+
+/// The current pane's preview tab, by file name.
+fn preview(ws: Ws, cx: &mut TestAppContext) -> Option<String> {
+    ws.read(cx, |ws, cx| {
+        let pane = ws.active_pane.read(cx);
+        pane.preview().and_then(|item| item.path(cx)).and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+    })
+}
+
+/// The current pane's tab showing `path`.
+fn tab_of(ws: Ws, cx: &mut TestAppContext, path: &Path) -> PaneItem {
+    ws.read(cx, |ws, cx| ws.active_pane.read(cx).tabs().iter().find(|t| t.path(cx).as_deref() == Some(path)).cloned()).unwrap()
+}
+
+/// Clicks in the tree share one preview tab, which takes the place of the
+/// one before; a file in a tab already is only shown; a double click keeps
+/// the tab, and the next click opens a preview tab of its own.
+#[gpui::test]
+fn clicks_in_the_tree_share_one_preview_tab(cx: &mut TestAppContext) {
+    let project = TempProject::new(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n"), ("d.txt", "d\n")]);
+    let ws = with_project(cx, &project);
+    ws.open(cx, &project.path("a.txt"));
+    assert_eq!(preview(ws, cx), None);
+
+    click(ws, cx, &project.path("b.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [["a.txt", "b.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("b.txt"));
+    click(ws, cx, &project.path("c.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [["a.txt", "c.txt"]]);
+    assert_eq!(ws.active_path(cx), Some(project.path("c.txt")));
+    assert_eq!(preview(ws, cx).as_deref(), Some("c.txt"));
+
+    // In its place, even when another tab is current.
+    click(ws, cx, &project.path("a.txt"), TabMode::Preview);
+    assert_eq!(ws.active_path(cx), Some(project.path("a.txt")));
+    click(ws, cx, &project.path("b.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [["a.txt", "b.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("b.txt"));
+
+    // A double click: its first click shows the tab, its second keeps it.
+    click(ws, cx, &project.path("b.txt"), TabMode::Keep);
+    assert_eq!(preview(ws, cx), None);
+    click(ws, cx, &project.path("c.txt"), TabMode::Preview);
+    click(ws, cx, &project.path("d.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [["a.txt", "b.txt", "d.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("d.txt"));
+
+    // Opened otherwise (Go to File, a link), a file gets a tab that stays.
+    ws.open(cx, &project.path("c.txt"));
+    assert_eq!(ws.tabs(cx), [["a.txt", "b.txt", "d.txt", "c.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("d.txt"));
+}
+
+/// An edit keeps a preview tab, unsaved edits and all, and so do pinning
+/// it, Keep Tab Open and a double click on the tab.
+#[gpui::test]
+fn an_edit_or_a_pin_keeps_a_preview_tab(cx: &mut TestAppContext) {
+    let project = TempProject::new(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n"), ("d.txt", "d\n")]);
+    let ws = with_project(cx, &project);
+    ws.set_auto_save(cx, AutoSave::Off);
+    click(ws, cx, &project.path("a.txt"), TabMode::Preview);
+    ws.type_text(cx, "edited ");
+    assert_eq!(preview(ws, cx), None);
+    click(ws, cx, &project.path("b.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [["a.txt", "b.txt"]]);
+    assert!(prompt(cx).is_none(), "nothing asks about a's edit");
+
+    let b = tab_of(ws, cx, &project.path("b.txt"));
+    ws.update(cx, |ws, window, cx| ws.run_tab_action(TabAction::TogglePin, &b, window, cx));
+    assert_eq!(preview(ws, cx), None);
+    click(ws, cx, &project.path("c.txt"), TabMode::Preview);
+    let c = tab_of(ws, cx, &project.path("c.txt"));
+    ws.update(cx, |ws, window, cx| ws.run_tab_action(TabAction::KeepOpen, &c, window, cx));
+    assert_eq!(preview(ws, cx), None);
+    click(ws, cx, &project.path("d.txt"), TabMode::Preview);
+    // The pinned tab first; the others came after it, the current one.
+    assert_eq!(ws.tabs(cx), [["b.txt", "c.txt", "d.txt", "a.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("d.txt"));
+}
+
+/// Each pane has its own preview tab; a preview tab split to another pane
+/// stays, in both.
+#[gpui::test]
+fn each_pane_has_its_own_preview_tab(cx: &mut TestAppContext) {
+    let project = TempProject::new(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n"), ("d.txt", "d\n")]);
+    let ws = with_project(cx, &project);
+    ws.open(cx, &project.path("a.txt"));
+    click(ws, cx, &project.path("b.txt"), TabMode::Preview);
+    // Split Right shows the current tab (b) in a new pane too, which is current.
+    ws.update(cx, |ws, window, cx| ws.split(Side::Right, window, cx));
+    settle(cx);
+    assert_eq!(ws.tabs(cx), [vec!["a.txt", "b.txt"], vec!["b.txt"]]);
+    assert_eq!(preview(ws, cx), None);
+    click(ws, cx, &project.path("c.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [vec!["a.txt", "b.txt"], vec!["b.txt", "c.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("c.txt"));
+    // The first pane's b stayed: a click there opens a preview tab beside it.
+    ws.update(cx, |ws, window, cx| {
+        let first = ws.center.panes()[0].clone();
+        ws.focus_pane(&first, window, cx);
+    });
+    click(ws, cx, &project.path("a.txt"), TabMode::Preview);
+    click(ws, cx, &project.path("d.txt"), TabMode::Preview);
+    assert_eq!(ws.tabs(cx), [vec!["a.txt", "d.txt", "b.txt"], vec!["b.txt", "c.txt"]]);
+    assert_eq!(preview(ws, cx).as_deref(), Some("d.txt"));
+}

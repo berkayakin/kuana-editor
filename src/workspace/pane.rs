@@ -88,6 +88,11 @@ pub(super) struct Pane {
     active: usize,
     /// Pinned tabs stay first and survive Close Others / Close All.
     pinned: HashSet<EntityId>,
+    /// The preview tab: a file a click in the tree opened, which the next
+    /// click replaces; its name is in italics. Kept (a tab like any other)
+    /// once its file is edited, it's pinned or double-clicked, or the file
+    /// is double-clicked in the tree.
+    preview: Option<EntityId>,
     /// What each tab shows, kept as its item changes: drawing the strip reads
     /// no item, so one changing out of sight (diagnostics arriving) redraws
     /// nothing unless its tab looks different.
@@ -113,6 +118,7 @@ impl Pane {
             tabs: Vec::new(),
             active: 0,
             pinned: HashSet::new(),
+            preview: None,
             looks: HashMap::new(),
             observers: HashMap::new(),
             chrome: PaneChrome::default(),
@@ -148,6 +154,33 @@ impl Pane {
 
     pub(super) fn is_pinned(&self, id: EntityId) -> bool {
         self.pinned.contains(&id)
+    }
+
+    /// The preview tab, if the pane has one.
+    pub(super) fn preview(&self) -> Option<&PaneItem> {
+        let id = self.preview?;
+        self.tabs.iter().find(|t| t.entity_id() == id)
+    }
+
+    pub(super) fn is_preview(&self, id: EntityId) -> bool {
+        self.preview == Some(id)
+    }
+
+    /// Makes a tab the pane's preview tab (a pinned one never is); the one
+    /// before, if any, becomes a tab like any other.
+    pub(super) fn set_preview(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        if self.position(id).is_some() && !self.pinned.contains(&id) && self.preview != Some(id) {
+            self.preview = Some(id);
+            cx.notify();
+        }
+    }
+
+    /// The tab stays: if it was the preview tab, it's a tab like any other now.
+    pub(super) fn keep(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        if self.preview == Some(id) {
+            self.preview = None;
+            cx.notify();
+        }
     }
 
     /// The pane's bounds in the last frame (empty before the first).
@@ -211,6 +244,9 @@ impl Pane {
         }
         self.looks.remove(&id);
         self.observers.remove(&id);
+        if self.preview == Some(id) {
+            self.preview = None;
+        }
         cx.notify();
         Some(self.pinned.remove(&id))
     }
@@ -226,6 +262,8 @@ impl Pane {
     pub(super) fn toggle_pin(&mut self, id: EntityId, cx: &mut Context<Self>) {
         if !self.pinned.remove(&id) {
             self.pinned.insert(id);
+            // A pinned tab is meant to stay.
+            self.keep(id, cx);
         }
         self.keep_pinned_first();
         cx.notify();
@@ -297,6 +335,10 @@ impl Pane {
     /// A tab's item changed: the pane redraws only if its tab looks different.
     fn look_changed(&mut self, item: &PaneItem, cx: &mut Context<Self>) {
         let look = item.look(cx);
+        // An edit keeps a preview tab: the next click in the tree won't take it away.
+        if look.dirty {
+            self.keep(item.entity_id(), cx);
+        }
         if self.looks.get(&item.entity_id()) != Some(&look) {
             self.looks.insert(item.entity_id(), look);
             cx.notify();
@@ -388,6 +430,7 @@ impl Pane {
                 let after_active = pos > 0 && visible[pos - 1] == self.active;
                 let icon_only = matches!(slot, TabSlot::Icon(_));
                 let pinned = self.pinned.contains(&item.entity_id());
+                let preview = self.preview == Some(item.entity_id());
                 let (dirty, errors) = (look.dirty, look.errors);
                 let icon = match &look.icon {
                     TabIcon::File(path) => file_icon(path, px(15.), &theme).into_any_element(),
@@ -406,8 +449,8 @@ impl Pane {
                     git_color.unwrap_or_else(|| if active && focused { theme.text.into() } else { theme.text_muted.into() });
                 // Group names are looked up window-wide: the pane's id keeps them apart.
                 let group = SharedString::from(format!("tab-{id}-{ix}"));
-                let (for_close, for_menu, for_drag, for_unpin, for_close_button) =
-                    (item.clone(), item.clone(), item.clone(), item.clone(), item.clone());
+                let (for_close, for_menu, for_drag, for_unpin, for_close_button, for_keep) =
+                    (item.clone(), item.clone(), item.clone(), item.clone(), item.clone(), item.clone());
                 div()
                     .id(SharedString::from(format!("tab-{ix}")))
                     .group(group.clone())
@@ -435,7 +478,13 @@ impl Pane {
                             .or_else(|| (icon_only || shown_name != name).then(|| name.clone())),
                         |el, tip| el.when(!self.chrome.menu_open, |el| el.tooltip(move |_, cx| tooltip_view(tip.clone(), cx))),
                     )
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::Activate(ix))))
+                    .on_click(cx.listener(move |_, event: &ClickEvent, _, cx| {
+                        cx.emit(PaneEvent::Activate(ix));
+                        // A double click keeps a preview tab.
+                        if preview && event.click_count() > 1 {
+                            cx.emit(PaneEvent::Tab(TabAction::KeepOpen, for_keep.clone()));
+                        }
+                    }))
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |_, _, _, cx| cx.emit(PaneEvent::Tab(TabAction::Close, for_close.clone()))),
@@ -466,6 +515,7 @@ impl Pane {
                                 .whitespace_nowrap()
                                 .text_color(name_color)
                                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
+                                .when(preview, |el| el.italic())
                                 .when(!active && git_color.is_none(), |el| el.group_hover(group.clone(), |s| s.text_color(theme.text)))
                                 // Errors underline the name, as JetBrains does,
                                 // whatever color Git gives it.
