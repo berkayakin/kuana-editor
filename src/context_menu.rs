@@ -117,10 +117,24 @@ impl<A> MenuBuilder<A> {
 
     /// A submenu of `children`. With one item it's just that item, and with
     /// none nothing: a submenu of one is a click for nothing. A submenu
-    /// inside `children` is left out, as submenus go one level deep.
+    /// inside `children` is left out with its items, as submenus go one
+    /// level deep.
     pub fn submenu(&mut self, label: impl Into<SharedString>, icon: Option<Icon>, children: Vec<(MenuEntry, Option<A>)>) {
-        let mut children: Vec<(MenuEntry, Option<A>)> =
-            children.into_iter().filter(|(entry, _)| !matches!(entry, MenuEntry::Submenu { .. })).collect();
+        let mut skip = 0;
+        let mut children: Vec<(MenuEntry, Option<A>)> = children
+            .into_iter()
+            .filter(|(entry, _)| {
+                if skip > 0 {
+                    skip -= 1;
+                    return false;
+                }
+                if let MenuEntry::Submenu { len, .. } = entry {
+                    skip = *len;
+                    return false;
+                }
+                true
+            })
+            .collect();
         // No separator at either end of it.
         while children.first().is_some_and(|(e, _)| matches!(e, MenuEntry::Separator)) {
             children.remove(0);
@@ -383,6 +397,15 @@ impl ContextMenu {
         self.select_top(ix, cx);
     }
 
+    /// The pointer off a top-level row: a wait to select it is called off,
+    /// so a pointer leaving the menu on its way to the submenu selects
+    /// nothing when the wait is over.
+    fn leave_top(&mut self, ix: usize) {
+        if self.pending.as_ref().is_some_and(|(p, _)| *p == ix) {
+            self.pending = None;
+        }
+    }
+
     fn select_top(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.pending = None;
         let open = self.is_submenu(ix).then_some(ix);
@@ -541,6 +564,11 @@ impl ContextMenu {
                     .text_color(theme.text)
                     .when(open || self.selected == Some(ix), |el| el.bg(theme.accent_soft))
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| this.hover_top(ix, event.position, cx)))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
+                        if !*hovered {
+                            this.leave_top(ix);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| this.select_top(ix, cx)))
                     .child(
                         div()
@@ -580,6 +608,13 @@ impl ContextMenu {
                                     this.hover_top(ix, event.position, cx);
                                 }
                             }))
+                            .when(!in_submenu, |el| {
+                                el.on_hover(cx.listener(move |this, hovered: &bool, _, _| {
+                                    if !*hovered {
+                                        this.leave_top(ix);
+                                    }
+                                }))
+                            })
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ContextMenuEvent::Chose(ix))))
                             .child(div().w(px(14.)).flex_shrink_0().when(detail.is_some(), |el| el.h(px(16.)).flex().items_center()).when_some(*icon, |el, icon| {
                                 el.child(icon_el(icon, px(13.), if *danger { color } else { theme.text_muted.into() }))
@@ -660,6 +695,26 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert!(matches!(&entries[0], MenuEntry::Item { label, .. } if label.as_ref() == "Local History"));
         assert_eq!(actions, vec![Some(7)]);
+    }
+
+    #[test]
+    fn a_submenu_inside_a_submenu_is_left_out_with_its_items() {
+        let mut menu = MenuBuilder::default();
+        menu.submenu(
+            "Go To",
+            None,
+            vec![
+                (MenuEntry::text("Declaration"), Some(1)),
+                (MenuEntry::Submenu { label: "More".into(), icon: None, len: 2 }, None),
+                (MenuEntry::text("Type"), Some(2)),
+                (MenuEntry::text("Super"), Some(3)),
+                (MenuEntry::text("Implementation"), Some(4)),
+            ],
+        );
+        let (entries, actions) = menu.finish();
+        assert_eq!(entries.len(), 3);
+        assert!(matches!(&entries[0], MenuEntry::Submenu { len: 2, .. }));
+        assert_eq!(actions, vec![None, Some(1), Some(4)]);
     }
 
     #[test]

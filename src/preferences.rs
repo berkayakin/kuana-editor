@@ -200,7 +200,7 @@ enum Setting {
 }
 
 impl Setting {
-    const ALL: [Setting; 60] = [
+    const ALL: [Setting; 61] = [
         Setting::FollowSystemTheme,
         Setting::Theme,
         Setting::IconTheme,
@@ -452,7 +452,7 @@ impl Setting {
                 "A system notification when a session finishes or needs your answer while you're in another window or app; clicking it takes you back to the session."
             }
             Setting::AiActions => {
-                "Inline Assist, Explain, Ask and Fix with Agent in the editor's right-click menu, under AI. They show only once a model is chosen or an agent is installed."
+                "Inline Assist, Explain, Ask, Fix with Agent and Add to Claude Context in the editor's right-click menu, under AI. They show only once a model is chosen or an agent is installed."
             }
             Setting::AgentKeepAwake => "While a session works, the computer doesn't fall asleep from being idle. The display may still turn off.",
             Setting::AgentFontSize => "A session's messages, answers, steps and composer; the rest of the window keeps its own size.",
