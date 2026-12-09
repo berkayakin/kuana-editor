@@ -171,8 +171,13 @@ pub struct ContextMenu {
     inner: Option<usize>,
     /// Submenus open to the left (a menu near the window's right edge).
     open_left: bool,
+    /// The open submenu's list, which scrolls when long.
+    submenu_scroll: gpui::ScrollHandle,
     focus_handle: FocusHandle,
 }
+
+/// The most a submenu shows before it scrolls: 14 rows.
+const SUBMENU_HEIGHT: f32 = 14. * 24. + 10.;
 
 impl EventEmitter<ContextMenuEvent> for ContextMenu {}
 
@@ -200,7 +205,7 @@ impl ContextMenu {
             menus.0.retain(|menu| menu.upgrade().is_some());
             menus.0.push(me);
         });
-        Self { entries, selected: None, open: None, inner: None, open_left: false, focus_handle }
+        Self { entries, selected: None, open: None, inner: None, open_left: false, submenu_scroll: gpui::ScrollHandle::new(), focus_handle }
     }
 
     /// Submenus open to the left instead of the right.
@@ -231,6 +236,7 @@ impl ContextMenu {
         let Some(ix) = self.selected.filter(|&ix| matches!(self.entries.get(ix), Some(MenuEntry::Submenu { .. }))) else { return false };
         self.open = Some(ix);
         self.inner = self.open_entries().and_then(|e| step_in(e, None, true));
+        self.submenu_scroll.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
         true
     }
@@ -245,6 +251,9 @@ impl ContextMenu {
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         if self.inner.is_some() {
             self.inner = self.open_entries().and_then(|e| step_in(e, self.inner, forward));
+            if let Some(inner) = self.inner {
+                self.submenu_scroll.scroll_to_item(inner);
+            }
             cx.notify();
         } else if let Some(next) = step_in(&self.entries, self.selected, forward) {
             // The keyboard closes a submenu the pointer opened.
@@ -417,13 +426,36 @@ impl ContextMenu {
                     let selected = self.selected == Some(ix);
                     let panel = open.then(|| {
                         let rows = self.render_entries(root, inner, Some(ix), theme, cx);
+                        // A point beside the row that the submenu hangs from,
+                        // moved into the window when it wouldn't fit there
+                        // (a long list, a menu low in the window), and
+                        // scrolling past `SUBMENU_HEIGHT`.
+                        let corner = if self.open_left { gpui::Corner::TopRight } else { gpui::Corner::TopLeft };
                         div()
                             .absolute()
                             .top(px(-5.))
+                            .size_0()
                             .map(|el| if self.open_left { el.right_full().mr(px(6.)) } else { el.left_full().ml(px(6.)) })
-                            .occlude()
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(panel(theme).children(rows))
+                            .child(
+                                gpui::anchored()
+                                    .position_mode(gpui::AnchoredPositionMode::Local)
+                                    .anchor(corner)
+                                    .snap_to_window_with_margin(px(8.))
+                                    .child(
+                                        div()
+                                            .occlude()
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                            .child(
+                                                panel(theme)
+                                                    .id("submenu")
+                                                    .max_h(px(SUBMENU_HEIGHT))
+                                                    .overflow_y_scroll()
+                                                    .track_scroll(&self.submenu_scroll)
+                                                    .children(rows),
+                                            ),
+                                    ),
+                            )
                     });
                     div()
                         .flex()

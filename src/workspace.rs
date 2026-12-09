@@ -905,6 +905,9 @@ pub struct Workspace {
     run_selection: RunSelection,
     /// The run widget's recent runs, newest first (`run::remember`).
     recent_runs: Vec<RunTarget>,
+    /// What Current File runs, as the run widget last drew it: for which
+    /// file and which of its targets (`shown_selected_target`).
+    shown_current: std::cell::RefCell<Option<(PathBuf, Arc<Vec<RunTarget>>, Option<RunTarget>)>>,
     /// Where the run widget's dropdown opens from, as last drawn: the title
     /// bar's configuration button (true), or the activity bar's Run.
     run_button_bounds: std::rc::Rc<std::cell::Cell<Option<(Bounds<Pixels>, bool)>>>,
@@ -1485,6 +1488,7 @@ impl Workspace {
             run_selection: RunSelection::CurrentFile,
             recent_runs: Vec::new(),
             run_button_bounds: Default::default(),
+            shown_current: Default::default(),
             running: Vec::new(),
             debug_active: false,
             debug: None,

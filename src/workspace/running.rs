@@ -75,7 +75,7 @@ impl Workspace {
     /// configuration, or for Current File what the active file runs.
     pub(super) fn selected_target(&mut self, debug: bool, cx: &mut Context<Self>) -> Option<RunTarget> {
         match &self.run_selection {
-            RunSelection::Config(target) => Some(target.clone()).filter(|t| !debug || t.debug.is_some()),
+            RunSelection::Config(target) => runnable(target, debug).cloned(),
             RunSelection::CurrentFile => {
                 let editor = self.active_editor(cx)?;
                 let (path, language) = {
@@ -89,16 +89,26 @@ impl Workspace {
     }
 
     /// What Run would run, for drawing the run widget: from the active
-    /// file's targets as last found, so it reads nothing.
+    /// file's targets as last found, worked out again only when the file or
+    /// its targets change (a test file's runner may be read from disk).
     pub(super) fn shown_selected_target(&self, cx: &App) -> Option<RunTarget> {
         match &self.run_selection {
-            RunSelection::Config(target) => Some(target.clone()),
+            RunSelection::Config(target) => runnable(target, false).cloned(),
             RunSelection::CurrentFile => {
                 let editor = self.active_editor(cx)?;
                 let doc = editor.read(cx).doc.read(cx);
                 let (path, language) = (doc.path.clone()?, doc.language);
                 let targets = editor.read(cx).last_run_targets();
-                run::current_file_target(&path, language, &targets, false)
+                let mut shown = self.shown_current.borrow_mut();
+                if let Some((p, t, target)) = shown.as_ref()
+                    && *p == path
+                    && Arc::ptr_eq(t, &targets)
+                {
+                    return target.clone();
+                }
+                let target = run::current_file_target(&path, language, &targets, false);
+                *shown = Some((path, targets, target.clone()));
+                target
             }
         }
     }
@@ -128,9 +138,11 @@ impl Workspace {
 
     /// The Debug button, as Run does.
     pub(super) fn debug_selected(&mut self, _: &DebugSelected, window: &mut Window, cx: &mut Context<Self>) {
+        // Nothing here to debug: Debug…'s list, which has the project's own
+        // debug configurations (launch.json), or a word that there's none.
         match self.selected_target(true, cx) {
             Some(target) => self.debug_target(target, window, cx),
-            None => self.show_run_menu_at_button(window, cx),
+            None => self.debug_configuration(&DebugConfiguration, window, cx),
         }
     }
 
@@ -990,6 +1002,13 @@ pub(super) struct RunMenu<'a> {
     pub project: bool,
 }
 
+/// `t` if Run (or with `debug`, Debug) can start it: a project's debug
+/// configuration (launch.json) has no command to run.
+pub(super) fn runnable(t: &RunTarget, debug: bool) -> Option<&RunTarget> {
+    let can = if debug { t.debug.is_some() } else { !t.command.is_empty() };
+    can.then_some(t)
+}
+
 /// A configuration's icon in the run widget: tests, a file, or a command.
 pub(super) fn run_icon(t: &RunTarget) -> Icon {
     if t.test.is_some() || t.name.starts_with("Test") {
@@ -1008,9 +1027,12 @@ pub(super) fn run_menu(menu: &RunMenu, play: Hsla) -> (Vec<MenuEntry>, Vec<Optio
     let chosen = |t: &RunTarget| matches!(menu.selection, RunSelection::Config(s) if run::same_run(s, t));
     // A configuration's row (it selects it) and its buttons (run, debug).
     let row = |t: &RunTarget, actions: &mut Vec<Option<MenuAction>>| -> MenuEntry {
-        let mut entry = MenuEntry::item(t.name.clone(), run_icon(t)).checked(chosen(t)).button(Icon::Play, Some(play));
+        let mut entry = MenuEntry::item(t.name.clone(), run_icon(t)).checked(chosen(t));
         actions.push(Some(MenuAction::SelectRun(RunSelection::Config(t.clone()))));
-        actions.push(Some(MenuAction::Launch(t.clone(), false)));
+        if runnable(t, false).is_some() {
+            entry = entry.button(Icon::Play, Some(play));
+            actions.push(Some(MenuAction::Launch(t.clone(), false)));
+        }
         if t.debug.is_some() {
             entry = entry.button(Icon::Bug, None);
             actions.push(Some(MenuAction::Launch(t.clone(), true)));
@@ -1085,6 +1107,23 @@ mod tests {
         let npm = slot_of(&entries, &[5, 1]);
         assert!(matches!(&actions[npm], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "npm test"));
         assert!(matches!(actions.last(), Some(Some(MenuAction::Run(_)))));
+    }
+
+    #[test]
+    fn debug_only_configurations_get_no_run_button() {
+        // `.vscode/launch.json`'s: a debug session, no command.
+        let node = DebugSpec::Python { program: Some("/p/a.py".into()), module: None, args: Vec::new() };
+        let launch = RunTarget { command: String::new(), debug: Some(node), ..target("Attach") };
+        let recent = vec![launch.clone()];
+        let menu = RunMenu { file: None, current: None, selection: &RunSelection::CurrentFile, recent: &recent, all: &[], project: true };
+        let (entries, actions) = run_menu(&menu, Hsla::default());
+        assert_eq!(slots(&entries), actions.len());
+        let row = slot_of(&entries, &[3]);
+        assert!(matches!(&entries[3], MenuEntry::Item { buttons, .. } if buttons.len() == 1));
+        assert!(matches!(&actions[row + 1], Some(MenuAction::Launch(_, true))));
+        // Run doesn't take it either.
+        assert!(runnable(&launch, false).is_none());
+        assert!(runnable(&launch, true).is_some());
     }
 
     #[test]

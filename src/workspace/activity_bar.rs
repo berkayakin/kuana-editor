@@ -752,7 +752,7 @@ impl Workspace {
                 .absolute()
                 .right(px(inset_x - 2.))
                 .bottom(px(inset_y - 2.))
-                .size(px(11.))
+                .size(px(12.))
                 .flex()
                 .items_center()
                 .justify_center()

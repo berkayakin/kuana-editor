@@ -121,7 +121,11 @@ impl Workspace {
         let (icon, name, file) = match &self.run_selection {
             RunSelection::CurrentFile => (Icon::FileCode, "Current File".to_string(), self.current_file_name(cx)),
             RunSelection::Config(target) => {
-                let name = target.name.strip_prefix("Run ").unwrap_or(&target.name).trim_matches('\'').to_string();
+                // `Run 'app.py'` shows as `app.py`; other names as they are.
+                let name = match target.name.strip_prefix("Run ") {
+                    Some(file) => file.trim_matches('\'').to_string(),
+                    None => target.name.clone(),
+                };
                 (super::running::run_icon(target), name, None)
             }
         };
