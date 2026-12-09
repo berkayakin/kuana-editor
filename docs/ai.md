@@ -172,7 +172,8 @@ model menu switches the session's model. Its conversation with the model is kept
 
 ### Asking about code
 
-From the editor's right-click menu or Find Action:
+From the editor's right-click menu (under **AI**, which shows once a model is chosen or an agent is
+installed; `show_ai_actions` hides it) or Find Action:
 
 - **Ask Agent** (**⌥⌘I** / **Alt+Shift+K**): the selection (or the file) goes to the current
   session's composer, or a new session's.
@@ -208,7 +209,7 @@ Settings → AI → Dictation → **Language** sets the language you speak (the 
 
 ## Inline Assist
 
-Select code and press **⌃↩** (**Alt+Shift+I** on Windows and Linux), or choose **Inline Assist…** in
+Select code and press **⌃↩** (**Alt+Shift+I** on Windows and Linux), or choose **Inline Assist…** under AI in
 the editor's right-click menu, and say how it should change: "handle the error", "make it async",
 "add docs". With nothing selected, Inline Assist writes new code at the caret.
 
