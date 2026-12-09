@@ -70,6 +70,12 @@ impl Editor {
         (key, job)
     }
 
+    /// The targets found last, without finding them again (for drawing the
+    /// run widget, which can't wait on the disk).
+    pub fn last_run_targets(&self) -> Arc<Vec<RunTarget>> {
+        self.run_targets.last()
+    }
+
     /// The target whose ▶ is on `row`.
     pub(super) fn run_target_at(&mut self, row: usize, cx: &App) -> Option<RunTarget> {
         self.run_targets(cx).iter().find(|t| t.row == Some(row)).cloned()

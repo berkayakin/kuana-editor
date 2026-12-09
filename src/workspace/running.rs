@@ -24,6 +24,7 @@ impl Workspace {
             None => TerminalPlace::Tab { group: self.terminals.read(cx).active_group(), ix: None },
         };
         self.last_run = Some(target.clone());
+        run::remember(&mut self.recent_runs, target.clone());
         self.schedule_session_save(cx);
         let focused = self.active_editor(cx);
         self.open_terminal(target.cwd.clone(), Some(target), place, false, window, cx);
@@ -67,6 +68,69 @@ impl Workspace {
         match self.last_run.clone() {
             Some(target) => self.run_target(target, window, cx),
             None => self.run_configuration(&RunConfiguration, window, cx),
+        }
+    }
+
+    /// What Run (or, with `debug`, Debug) runs now: the selected
+    /// configuration, or for Current File what the active file runs.
+    pub(super) fn selected_target(&mut self, debug: bool, cx: &mut Context<Self>) -> Option<RunTarget> {
+        match &self.run_selection {
+            RunSelection::Config(target) => Some(target.clone()).filter(|t| !debug || t.debug.is_some()),
+            RunSelection::CurrentFile => {
+                let editor = self.active_editor(cx)?;
+                let (path, language) = {
+                    let doc = editor.read(cx).doc.read(cx);
+                    (doc.path.clone()?, doc.language)
+                };
+                let targets = editor.update(cx, |e, cx| e.run_targets(cx));
+                run::current_file_target(&path, language, &targets, debug)
+            }
+        }
+    }
+
+    /// What Run would run, for drawing the run widget: from the active
+    /// file's targets as last found, so it reads nothing.
+    pub(super) fn shown_selected_target(&self, cx: &App) -> Option<RunTarget> {
+        match &self.run_selection {
+            RunSelection::Config(target) => Some(target.clone()),
+            RunSelection::CurrentFile => {
+                let editor = self.active_editor(cx)?;
+                let doc = editor.read(cx).doc.read(cx);
+                let (path, language) = (doc.path.clone()?, doc.language);
+                let targets = editor.read(cx).last_run_targets();
+                run::current_file_target(&path, language, &targets, false)
+            }
+        }
+    }
+
+    /// The active file's name, for Current File in the run widget.
+    pub(super) fn current_file_name(&self, cx: &App) -> Option<String> {
+        let editor = self.active_editor(cx)?;
+        let path = editor.read(cx).doc.read(cx).path.clone()?;
+        Some(path.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// The run widget's choice for Run and Debug; the project keeps it.
+    pub(super) fn select_run(&mut self, selection: RunSelection, cx: &mut Context<Self>) {
+        self.run_selection = selection;
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    /// The Run button: the selected configuration, or with nothing to run
+    /// the configurations to choose from.
+    pub(super) fn run_selected(&mut self, _: &RunSelected, window: &mut Window, cx: &mut Context<Self>) {
+        match self.selected_target(false, cx) {
+            Some(target) => self.run_target(target, window, cx),
+            None => self.run_configuration(&RunConfiguration, window, cx),
+        }
+    }
+
+    /// The Debug button, as Run does.
+    pub(super) fn debug_selected(&mut self, _: &DebugSelected, window: &mut Window, cx: &mut Context<Self>) {
+        match self.selected_target(true, cx) {
+            Some(target) => self.debug_target(target, window, cx),
+            None => self.debug_configuration(&DebugConfiguration, window, cx),
         }
     }
 
@@ -126,6 +190,7 @@ impl Workspace {
         // It's also the selected configuration (Run, the title bar's run widget), as in JetBrains.
         if !matches!(target.debug, Some(DebugSpec::Attach { .. })) {
             self.last_run = Some(target.clone());
+            run::remember(&mut self.recent_runs, target.clone());
             self.last_debug = Some(target);
             self.schedule_session_save(cx);
         }

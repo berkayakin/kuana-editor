@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 use crate::{
     document::{Bookmark, Breakpoint},
-    run::RunTarget,
+    run::{RunSelection, RunTarget},
     theme::config_dir,
 };
 
@@ -102,6 +102,12 @@ fn skip_bad<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<
 fn none_if_bad<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(serde_json::from_value(value).ok())
+}
+
+/// A value that doesn't read (another version's) becomes its default.
+fn default_if_bad<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
@@ -393,6 +399,13 @@ pub struct ProjectSession {
     /// again); one from a newer Kuana (a new way to debug) is dropped.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "none_if_bad")]
     pub last_run: Option<RunTarget>,
+    /// What the Run and Debug buttons run; Current File when absent or from
+    /// a newer Kuana.
+    #[serde(default, skip_serializing_if = "RunSelection::is_current_file", deserialize_with = "default_if_bad")]
+    pub run_selection: RunSelection,
+    /// The run widget's recent runs, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "skip_bad")]
+    pub recent_runs: Vec<RunTarget>,
     /// A remote project's forwarded ports (the remote side's).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forwarded_ports: Vec<u16>,
@@ -713,6 +726,8 @@ mod tests {
                 debug: Some(DebugSpec::Cargo { build: vec!["test".into(), "--no-run".into()], args: vec!["tests".into()] }),
                 test: None,
             }),
+            run_selection: RunSelection::CurrentFile,
+            recent_runs: Vec::new(),
             forwarded_ports: vec![3000, 5173],
             other: Default::default(),
         };
@@ -736,6 +751,39 @@ mod tests {
         };
         let json = serde_json::to_string(&go).unwrap();
         assert_eq!(serde_json::from_str::<RunTarget>(&json).unwrap(), go);
+    }
+
+    #[test]
+    fn run_selection_round_trips() {
+        let target = RunTarget { name: "Dev server".into(), command: "npm run dev".into(), cwd: "/work/p".into(), row: None, rows: 0..0, debug: None, test: None };
+        let session = ProjectSession { run_selection: RunSelection::Config(target.clone()), recent_runs: vec![target], ..ProjectSession::default() };
+        let json = serde_json::to_string(&session).unwrap();
+        assert_eq!(serde_json::from_str::<ProjectSession>(&json).unwrap(), session);
+        // Current File, the default, isn't written.
+        let json = serde_json::to_string(&ProjectSession::default()).unwrap();
+        assert!(!json.contains("run_selection") && !json.contains("recent_runs"), "{json}");
+    }
+
+    #[test]
+    fn old_sessions_select_current_file() {
+        let session: ProjectSession = read_lenient(r#"{ "root": "/work/p" }"#).unwrap();
+        assert_eq!(session.run_selection, RunSelection::CurrentFile);
+        assert!(session.recent_runs.is_empty());
+    }
+
+    #[test]
+    fn bad_recent_entries_are_dropped() {
+        let text = r#"{
+            "root": "/work/p",
+            "run_selection": { "Config": { "name": "x", "command": "x", "cwd": "/", "debug": { "Wasm": { "module": "m" } } } },
+            "recent_runs": [
+                { "name": "x", "command": "x", "cwd": "/", "debug": { "Wasm": { "module": "m" } } },
+                { "name": "ok", "command": "ok", "cwd": "/" }
+            ]
+        }"#;
+        let session: ProjectSession = read_lenient(text).unwrap();
+        assert_eq!(session.run_selection, RunSelection::CurrentFile);
+        assert_eq!(session.recent_runs.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["ok"]);
     }
 
     /// Older sessions kept one row or column of panes as `layout`; it reads

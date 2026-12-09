@@ -55,6 +55,8 @@ impl Workspace {
         }
         // The run widget shows what this project ran last.
         self.last_run = session.as_mut().and_then(|s| s.last_run.take());
+        self.run_selection = session.as_mut().map(|s| std::mem::take(&mut s.run_selection)).unwrap_or_default();
+        self.recent_runs = session.as_mut().map(|s| std::mem::take(&mut s.recent_runs)).unwrap_or_default();
         // Before any tab's language server starts.
         let (venv, folder_venvs) = session.map(|s| (s.python_venv, s.folder_venvs)).unwrap_or_default();
         crate::python::set_choice(&root, venv.map(|saved| crate::python::Choice::from_saved(&saved)));

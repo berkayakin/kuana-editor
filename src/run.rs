@@ -39,6 +39,31 @@ pub struct RunTarget {
     pub test: Option<(Framework, String)>,
 }
 
+/// What the Run and Debug buttons run: the active file, or a configuration
+/// chosen in the run widget's dropdown. The project's session keeps it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum RunSelection {
+    #[default]
+    CurrentFile,
+    Config(RunTarget),
+}
+
+impl RunSelection {
+    pub fn is_current_file(&self) -> bool {
+        matches!(self, RunSelection::CurrentFile)
+    }
+}
+
+/// How many recent runs the run widget's dropdown lists.
+pub const RECENT_RUNS: usize = 5;
+
+/// Puts `target` first in `recent` (newest first), once, keeping `RECENT_RUNS`.
+pub fn remember(recent: &mut Vec<RunTarget>, target: RunTarget) {
+    recent.retain(|t| !(t.name == target.name && t.command == target.command && t.cwd == target.cwd));
+    recent.insert(0, target);
+    recent.truncate(RECENT_RUNS);
+}
+
 /// What a debug session starts (see `crate::debugger`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum DebugSpec {
@@ -1385,6 +1410,19 @@ mod tests {
         let syntax = crate::syntax::Syntax::new(language, &Rope::from_str(text));
         let found = syntax.tree().map_or_else(Vec::new, |tree| file_targets(language, path, text, tree));
         current_file_target(path, language, &found, debug)
+    }
+
+    #[test]
+    fn remember_keeps_five_newest_without_repeats() {
+        let run = |n: usize| RunTarget { name: format!("t{n}"), command: format!("c{n}"), cwd: "/p".into(), row: None, rows: 0..0, debug: None, test: None };
+        let mut recent = Vec::new();
+        for n in 0..6 {
+            remember(&mut recent, run(n));
+        }
+        remember(&mut recent, run(3));
+        let names: Vec<&str> = recent.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["t3", "t5", "t4", "t2", "t1"]);
+        assert_eq!(recent.len(), RECENT_RUNS);
     }
 
     #[test]

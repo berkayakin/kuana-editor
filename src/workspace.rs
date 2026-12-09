@@ -71,7 +71,7 @@ use crate::{
     },
     syntax::Language,
     settings::{self, AutoSave, OpenFolderIn, Settings, StartupProblems},
-    run::{self, DebugSpec, RunTarget},
+    run::{self, DebugSpec, RunSelection, RunTarget},
     terminal::{RunState, TerminalClear, TerminalCopy, TerminalEvent, TerminalFind, TerminalPaste, TerminalView},
     theme::{self, Theme},
     preferences,
@@ -239,6 +239,8 @@ actions!(
         FocusPaneDown,
         RunConfiguration,
         Rerun,
+        RunSelected,
+        DebugSelected,
         RerunFailedTests,
         StopRun,
         DebugConfiguration,
@@ -892,6 +894,10 @@ pub struct Workspace {
 
     /// For Rerun.
     last_run: Option<RunTarget>,
+    /// What the Run and Debug buttons run (the run widget's choice).
+    run_selection: RunSelection,
+    /// The run widget's recent runs, newest first (un::remember).
+    recent_runs: Vec<RunTarget>,
     /// Run tabs still running: their configurations' names and commands.
     /// Kept from the terminal panel's events, so drawing the run widget
     /// reads no terminal: one printing would redraw the window at every
@@ -1466,6 +1472,8 @@ impl Workspace {
             // Closed unless it was open when the window last closed.
 
             last_run: None,
+            run_selection: RunSelection::CurrentFile,
+            recent_runs: Vec::new(),
             running: Vec::new(),
             debug_active: false,
             debug: None,

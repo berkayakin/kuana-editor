@@ -396,6 +396,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::split_right))
             .on_action(cx.listener(Self::rerun))
+            .on_action(cx.listener(Self::run_selected))
+            .on_action(cx.listener(Self::debug_selected))
             .on_action(cx.listener(Self::stop_run))
             .on_action(cx.listener(Self::run_configuration))
             .on_action(cx.listener(Self::split_down))

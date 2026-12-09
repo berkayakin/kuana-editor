@@ -478,7 +478,8 @@ impl Workspace {
     /// the bar has no room for it.
     fn run_tools(&self, cx: &App) -> Vec<Tool> {
         let theme = crate::ui::chrome_theme(Theme::get(cx));
-        let selected = self.last_run.as_ref();
+        let selected = self.shown_selected_target(cx);
+        let selected = selected.as_ref();
         // From fields kept by events: reading terminals here would redraw the
         // window whenever one prints.
         let running_selected =
@@ -504,8 +505,8 @@ impl Workspace {
                 tint: Some(theme.success.into()),
                 tip: Some(run_tip),
                 priority: 0,
-                action: Box::new(Rerun),
-                run: |ws, window, cx| ws.rerun(&Rerun, window, cx),
+                action: Box::new(RunSelected),
+                run: |ws, window, cx| ws.run_selected(&RunSelected, window, cx),
             },
             Tool {
                 id: "debug-run",
@@ -516,11 +517,8 @@ impl Workspace {
                 tint: None,
                 tip: Some(debug_tip),
                 priority: 1,
-                action: Box::new(DebugConfiguration),
-                run: |ws, window, cx| match ws.last_run.clone() {
-                    Some(target) if target.debug.is_some() => ws.debug_target(target, window, cx),
-                    _ => ws.debug_configuration(&DebugConfiguration, window, cx),
-                },
+                action: Box::new(DebugSelected),
+                run: |ws, window, cx| ws.debug_selected(&DebugSelected, window, cx),
             },
         ];
         if running {
