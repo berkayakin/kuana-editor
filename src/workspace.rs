@@ -684,6 +684,8 @@ enum MenuAction {
     Encoding(TextEncoding, Entity<Editor>),
     /// A gutter ▶'s Run (false) or Debug (true).
     Launch(RunTarget, bool),
+    /// The run widget's dropdown: what Run and Debug run from now on.
+    SelectRun(RunSelection),
     /// A line number's breakpoint menu.
     Breakpoint(BreakpointEdit, Entity<Editor>, usize),
     /// The Commit view's repository picker: show this repository.
@@ -744,6 +746,7 @@ impl Clone for MenuAction {
             MenuAction::LineEndings(crlf, editor) => MenuAction::LineEndings(*crlf, editor.clone()),
             MenuAction::Encoding(encoding, editor) => MenuAction::Encoding(*encoding, editor.clone()),
             MenuAction::Launch(target, debug) => MenuAction::Launch(target.clone(), *debug),
+            MenuAction::SelectRun(selection) => MenuAction::SelectRun(selection.clone()),
             MenuAction::Breakpoint(edit, editor, row) => MenuAction::Breakpoint(*edit, editor.clone(), *row),
             MenuAction::Venv(choice) => MenuAction::Venv(choice.clone()),
             MenuAction::ShowRepository(store) => MenuAction::ShowRepository(store.clone()),
@@ -767,6 +770,9 @@ struct OpenContextMenu {
     git_target: Option<(String, bool)>,
     /// Which of the title bar's menus (☰, see `app_menu.rs`) this is.
     app_menu: Option<usize>,
+    /// The menu's corner at `position`: top left, unless it opens leftward
+    /// (the run widget's beside an activity bar on the window's right).
+    corner: gpui::Corner,
     _subscription: Subscription,
 }
 
@@ -896,8 +902,11 @@ pub struct Workspace {
     last_run: Option<RunTarget>,
     /// What the Run and Debug buttons run (the run widget's choice).
     run_selection: RunSelection,
-    /// The run widget's recent runs, newest first (un::remember).
+    /// The run widget's recent runs, newest first (`run::remember`).
     recent_runs: Vec<RunTarget>,
+    /// Where the run widget's dropdown opens from, as last drawn: the title
+    /// bar's configuration button (true), or the activity bar's Run.
+    run_button_bounds: std::rc::Rc<std::cell::Cell<Option<(Bounds<Pixels>, bool)>>>,
     /// Run tabs still running: their configurations' names and commands.
     /// Kept from the terminal panel's events, so drawing the run widget
     /// reads no terminal: one printing would redraw the window at every
@@ -1474,6 +1483,7 @@ impl Workspace {
             last_run: None,
             run_selection: RunSelection::CurrentFile,
             recent_runs: Vec::new(),
+            run_button_bounds: Default::default(),
             running: Vec::new(),
             debug_active: false,
             debug: None,

@@ -293,6 +293,7 @@ impl Workspace {
                     Some(MenuAction::Encoding(encoding, editor)) => ws.choose_encoding(encoding, editor, window, cx),
                     Some(MenuAction::Launch(target, true)) => ws.debug_target(target, window, cx),
                     Some(MenuAction::Launch(target, false)) => ws.run_target(target, window, cx),
+                    Some(MenuAction::SelectRun(selection)) => ws.select_run(selection, cx),
                     Some(MenuAction::Breakpoint(BreakpointEdit::Toggle, editor, row)) => editor.update(cx, |e, cx| e.toggle_breakpoint_at(row, cx)),
                     Some(MenuAction::Breakpoint(edit, editor, row)) => ws.edit_breakpoint(edit, editor, row, window, cx),
                     Some(MenuAction::Venv(choice)) => ws.set_venv(choice, cx),
@@ -313,7 +314,7 @@ impl Workspace {
             ContextMenuEvent::Dismissed => ws.close_context_menu(window, cx),
             ContextMenuEvent::Neighbor(forward) => ws.step_app_menu(*forward, window, cx),
         });
-        self.context_menu = Some(OpenContextMenu { menu, position, actions, target, git_target: None, app_menu: None, _subscription: subscription });
+        self.context_menu = Some(OpenContextMenu { menu, position, actions, target, git_target: None, app_menu: None, corner: gpui::Corner::TopLeft, _subscription: subscription });
         cx.notify();
     }
 }

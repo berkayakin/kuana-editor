@@ -59,9 +59,15 @@ pub const RECENT_RUNS: usize = 5;
 
 /// Puts `target` first in `recent` (newest first), once, keeping `RECENT_RUNS`.
 pub fn remember(recent: &mut Vec<RunTarget>, target: RunTarget) {
-    recent.retain(|t| !(t.name == target.name && t.command == target.command && t.cwd == target.cwd));
+    recent.retain(|t| !same_run(t, &target));
     recent.insert(0, target);
     recent.truncate(RECENT_RUNS);
+}
+
+/// The same configuration: by name, command and folder (where in a file
+/// it was found, and the session's copy, don't count).
+pub fn same_run(a: &RunTarget, b: &RunTarget) -> bool {
+    a.name == b.name && a.command == b.command && a.cwd == b.cwd
 }
 
 /// What a debug session starts (see `crate::debugger`).

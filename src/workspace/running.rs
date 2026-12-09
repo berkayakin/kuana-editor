@@ -118,11 +118,11 @@ impl Workspace {
     }
 
     /// The Run button: the selected configuration, or with nothing to run
-    /// the configurations to choose from.
+    /// the dropdown to choose another.
     pub(super) fn run_selected(&mut self, _: &RunSelected, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_target(false, cx) {
             Some(target) => self.run_target(target, window, cx),
-            None => self.run_configuration(&RunConfiguration, window, cx),
+            None => self.show_run_menu_at_button(window, cx),
         }
     }
 
@@ -130,8 +130,55 @@ impl Workspace {
     pub(super) fn debug_selected(&mut self, _: &DebugSelected, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_target(true, cx) {
             Some(target) => self.debug_target(target, window, cx),
-            None => self.debug_configuration(&DebugConfiguration, window, cx),
+            None => self.show_run_menu_at_button(window, cx),
         }
+    }
+
+    /// The run widget's dropdown from where it was last drawn, or under
+    /// the title bar's middle when it wasn't (Find Action, a shortcut).
+    pub(super) fn show_run_menu_at_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let anchor = match self.run_button_bounds.get() {
+            Some((bounds, true)) => RunMenuAnchor::Below(bounds),
+            Some((bounds, false)) => RunMenuAnchor::Beside(bounds, self.sidebar_on_right(cx)),
+            None => {
+                let middle = point(self.viewport.width / 2. - px(150.), px(TAB_STRIP_HEIGHT));
+                RunMenuAnchor::Below(Bounds::new(middle, gpui::size(px(0.), px(0.))))
+            }
+        };
+        self.show_run_menu(anchor, window, cx);
+    }
+
+    /// The run widget's dropdown: Current File, the recent runs and all of
+    /// the project's configurations, to choose what Run and Debug run (or,
+    /// with a row's buttons, to run one now), and Edit Configurations….
+    pub(super) fn show_run_menu(&mut self, anchor: RunMenuAnchor, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(window, cx);
+        let current = self.selected_target_of(&RunSelection::CurrentFile, cx);
+        let all = self.find_configurations(None, false, cx).unwrap_or_default();
+        let file = self.current_file_name(cx);
+        let selection = self.run_selection.clone();
+        let recent = self.recent_runs.clone();
+        let menu = RunMenu { file, current, selection: &selection, recent: &recent, all: &all, project: self.folders.is_some() };
+        let play = crate::ui::chrome_theme(Theme::get(cx)).success.into();
+        let (entries, actions) = run_menu(&menu, play);
+        let (position, corner, left) = match anchor {
+            RunMenuAnchor::Below(b) => (b.bottom_left() + point(px(0.), px(4.)), gpui::Corner::TopLeft, false),
+            RunMenuAnchor::Beside(b, false) => (b.top_right() + point(px(6.), px(0.)), gpui::Corner::TopLeft, false),
+            RunMenuAnchor::Beside(b, true) => (b.origin - point(px(6.), px(0.)), gpui::Corner::TopRight, true),
+        };
+        self.show_context_menu(entries, actions, position, None, window, cx);
+        if let Some(open) = &mut self.context_menu {
+            open.corner = corner;
+            open.menu.update(cx, |m, _| m.set_open_left(left));
+        }
+    }
+
+    /// What `selection` runs now (see `selected_target`), for Run.
+    fn selected_target_of(&mut self, selection: &RunSelection, cx: &mut Context<Self>) -> Option<RunTarget> {
+        let chosen = std::mem::replace(&mut self.run_selection, selection.clone());
+        let target = self.selected_target(false, cx);
+        self.run_selection = chosen;
+        target
     }
 
     /// Stop (⌘F2 / Ctrl+F2): interrupts the newest running program.
@@ -526,6 +573,20 @@ impl Workspace {
     /// Debug the project's own debug configurations (`.vscode/launch.json`,
     /// `.zed/debug.json`).
     pub(super) fn configurations(&mut self, last: Option<RunTarget>, debug: bool, cx: &mut Context<Self>) -> Option<Vec<RunTarget>> {
+        let Some(targets) = self.find_configurations(last, debug, cx) else {
+            self.toast(ToastKind::Info, "Open a folder or a file to run something", None, cx);
+            return None;
+        };
+        if targets.is_empty() {
+            self.toast(ToastKind::Info, "Nothing to run here", Some("Add run_configurations to settings.json".into()), cx);
+            return None;
+        }
+        Some(targets)
+    }
+
+    /// `configurations`' list, without a word when it's empty (None: no
+    /// folder or file to run from).
+    pub(super) fn find_configurations(&mut self, last: Option<RunTarget>, debug: bool, cx: &mut Context<Self>) -> Option<Vec<RunTarget>> {
         let current = self.active_editor(cx).and_then(|e| {
             let doc = e.read(cx).doc.read(cx);
             doc.path.clone().map(|p| (p, doc.language))
@@ -537,10 +598,7 @@ impl Workspace {
             .and_then(|(p, _)| self.folders.as_ref()?.folder_of(p).map(Path::to_path_buf))
             .or_else(|| self.primary_dir())
             .or_else(|| current.as_ref().and_then(|(p, _)| p.parent().map(Path::to_path_buf)));
-        let Some(root) = root else {
-            self.toast(ToastKind::Info, "Open a folder or a file to run something", None, cx);
-            return None;
-        };
+        let root = root?;
         let mut targets: Vec<RunTarget> = Settings::get(cx)
             .at(&root)
             .run_configurations
@@ -584,10 +642,6 @@ impl Workspace {
             // Debug configurations have no command: those go by name.
             targets.retain(|t| !(t.command == last.command && t.cwd == last.cwd && (!t.command.is_empty() || t.name == last.name)));
             targets.insert(0, last);
-        }
-        if targets.is_empty() {
-            self.toast(ToastKind::Info, "Nothing to run here", Some("Add run_configurations to settings.json".into()), cx);
-            return None;
         }
         Some(targets)
     }
@@ -910,5 +964,127 @@ impl Workspace {
             Some(target) => self.run_target(target, window, cx),
             None => self.toast(ToastKind::Info, "No failed tests to run again", None, cx),
         }
+    }
+}
+
+/// Where the run widget's dropdown opens: under the title bar's
+/// configuration button, or beside the activity bar's Run (true: the bar is
+/// on the window's right, so it opens leftward).
+#[derive(Clone, Copy)]
+pub(super) enum RunMenuAnchor {
+    Below(Bounds<Pixels>),
+    Beside(Bounds<Pixels>, bool),
+}
+
+/// What the run widget's dropdown is made from.
+pub(super) struct RunMenu<'a> {
+    /// The active file's name, for Current File.
+    pub file: Option<String>,
+    /// What Current File runs now; none: nothing in the file runs.
+    pub current: Option<RunTarget>,
+    pub selection: &'a RunSelection,
+    pub recent: &'a [RunTarget],
+    /// Every configuration Run… lists.
+    pub all: &'a [RunTarget],
+    /// A project is open (its settings have the configurations).
+    pub project: bool,
+}
+
+/// The dropdown's entries and each slot's action (`context_menu::slots`).
+pub(super) fn run_menu(menu: &RunMenu, play: Hsla) -> (Vec<MenuEntry>, Vec<Option<MenuAction>>) {
+    let mut entries = Vec::new();
+    let mut actions = Vec::new();
+    let chosen = |t: &RunTarget| matches!(menu.selection, RunSelection::Config(s) if run::same_run(s, t));
+    // A configuration's row (it selects it) and its buttons (run, debug).
+    let row = |t: &RunTarget, actions: &mut Vec<Option<MenuAction>>| -> MenuEntry {
+        let tests = t.test.is_some() || t.name.starts_with("Test");
+        let icon = if tests { Icon::CircleCheck } else if t.name.starts_with("Run '") { Icon::FileCode } else { Icon::Terminal };
+        let mut entry = MenuEntry::item(t.name.clone(), icon).checked(chosen(t)).button(Icon::Play, Some(play));
+        actions.push(Some(MenuAction::SelectRun(RunSelection::Config(t.clone()))));
+        actions.push(Some(MenuAction::Launch(t.clone(), false)));
+        if t.debug.is_some() {
+            entry = entry.button(Icon::Bug, None);
+            actions.push(Some(MenuAction::Launch(t.clone(), true)));
+        }
+        entry
+    };
+
+    let mut current = MenuEntry::item("Current File", Icon::FileCode).hint(menu.file.clone()).checked(menu.selection.is_current_file());
+    actions.push(Some(MenuAction::SelectRun(RunSelection::CurrentFile)));
+    if let Some(target) = &menu.current {
+        current = current.button(Icon::Play, Some(play));
+        actions.push(Some(MenuAction::Launch(target.clone(), false)));
+        if target.debug.is_some() {
+            current = current.button(Icon::Bug, None);
+            actions.push(Some(MenuAction::Launch(target.clone(), true)));
+        }
+    }
+    entries.push(current);
+
+    if !menu.recent.is_empty() {
+        entries.push(MenuEntry::Separator);
+        actions.push(None);
+        entries.push(MenuEntry::Header("Recent".into()));
+        actions.push(None);
+        for target in menu.recent {
+            entries.push(row(target, &mut actions));
+        }
+    }
+
+    entries.push(MenuEntry::Separator);
+    actions.push(None);
+    if !menu.all.is_empty() {
+        let children = menu.all.iter().map(|t| row(t, &mut actions)).collect();
+        entries.push(MenuEntry::submenu("All Configurations", Some(Icon::FileText), children).hint(Some(menu.all.len().to_string())));
+    }
+    entries.push(MenuEntry::item("Edit Configurations…", Icon::Settings));
+    let edit: Box<dyn gpui::Action> = if menu.project { Box::new(OpenProjectSettings) } else { Box::new(OpenSettingsFile) };
+    actions.push(Some(MenuAction::Run(edit)));
+    (entries, actions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context_menu::{MenuEntry, slot_of, slots};
+
+    fn target(name: &str) -> RunTarget {
+        RunTarget { name: name.into(), command: name.into(), cwd: "/p".into(), row: None, rows: 0..0, debug: None, test: None }
+    }
+
+    #[test]
+    fn run_menu_actions_match_its_slots() {
+        let python = DebugSpec::Python { program: Some("/p/a.py".into()), module: None, args: Vec::new() };
+        let current = RunTarget { debug: Some(python), ..target("Run 'a.py'") };
+        let recent = vec![target("Dev server")];
+        let all = vec![target("Dev server"), target("npm test")];
+        let selection = RunSelection::Config(target("Dev server"));
+        let menu = RunMenu { file: Some("a.py".into()), current: Some(current), selection: &selection, recent: &recent, all: &all, project: true };
+        let (entries, actions) = run_menu(&menu, Hsla::default());
+        assert_eq!(slots(&entries), actions.len());
+        // Current File, its ▶ and 🐞; then the separator and Recent's header.
+        assert!(matches!(&entries[0], MenuEntry::Item { checked: false, .. }));
+        assert!(matches!(&actions[0], Some(MenuAction::SelectRun(RunSelection::CurrentFile))));
+        assert!(matches!(&actions[2], Some(MenuAction::Launch(t, true)) if t.name == "Run 'a.py'"));
+        // A recent run: its row selects it (checked, it's the choice), its ▶ runs it.
+        assert!(matches!(&entries[3], MenuEntry::Item { checked: true, .. }));
+        let row = slot_of(&entries, &[3]);
+        assert!(matches!(&actions[row], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "Dev server"));
+        assert!(matches!(&actions[row + 1], Some(MenuAction::Launch(t, false)) if t.name == "Dev server"));
+        // All Configurations' second (after Recent's run and a separator).
+        assert!(matches!(&entries[5], MenuEntry::Submenu { .. }));
+        let npm = slot_of(&entries, &[5, 1]);
+        assert!(matches!(&actions[npm], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "npm test"));
+        assert!(matches!(actions.last(), Some(Some(MenuAction::Run(_)))));
+    }
+
+    #[test]
+    fn run_menu_without_recent_runs_or_a_file() {
+        let menu = RunMenu { file: None, current: None, selection: &RunSelection::CurrentFile, recent: &[], all: &[], project: false };
+        let (entries, actions) = run_menu(&menu, Hsla::default());
+        assert_eq!(slots(&entries), actions.len());
+        assert!(!entries.iter().any(|e| matches!(e, MenuEntry::Header(_) | MenuEntry::Submenu { .. })));
+        // Current File, without buttons when there's nothing to run, and checked.
+        assert!(matches!(&entries[0], MenuEntry::Item { checked: true, buttons, .. } if buttons.is_empty()));
     }
 }
