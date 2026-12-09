@@ -241,6 +241,7 @@ actions!(
         Rerun,
         RunSelected,
         DebugSelected,
+        ChooseRunConfiguration,
         RerunFailedTests,
         StopRun,
         DebugConfiguration,

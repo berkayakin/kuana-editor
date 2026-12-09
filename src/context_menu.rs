@@ -133,6 +133,7 @@ pub fn slot_of(entries: &[MenuEntry], path: &[usize]) -> usize {
 }
 
 /// The slot of the item at `ix`'s `button`th button.
+#[cfg(test)]
 pub fn button_slot(entries: &[MenuEntry], ix: usize, button: usize) -> usize {
     slot_of(entries, &[ix]) + 1 + button
 }
@@ -454,7 +455,15 @@ impl ContextMenu {
                                 .child(div().w(px(14.)).flex_shrink_0().when_some(*icon, |el, icon| el.child(icon_el(icon, px(13.), theme.text_muted.into()))))
                                 .child(div().flex_1().child(label.clone()))
                                 .when_some(hint.clone(), |el, hint| el.child(div().pl_4().text_size(px(12.)).text_color(theme.text_dim).child(hint)))
-                                .child(icon_el(Icon::ChevronRight, px(12.), theme.text_dim.into()))
+                                // Toward the side the submenu opens on.
+                                .child(
+                                    gpui::svg()
+                                        .path(Icon::ChevronRight.path())
+                                        .size(px(12.))
+                                        .flex_shrink_0()
+                                        .text_color(theme.text_dim)
+                                        .when(self.open_left, |el| el.with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI)))),
+                                )
                                 .children(panel),
                         )
                         .into_any_element()

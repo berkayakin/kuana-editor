@@ -990,6 +990,17 @@ pub(super) struct RunMenu<'a> {
     pub project: bool,
 }
 
+/// A configuration's icon in the run widget: tests, a file, or a command.
+pub(super) fn run_icon(t: &RunTarget) -> Icon {
+    if t.test.is_some() || t.name.starts_with("Test") {
+        Icon::CircleCheck
+    } else if t.name.starts_with("Run '") {
+        Icon::FileCode
+    } else {
+        Icon::Terminal
+    }
+}
+
 /// The dropdown's entries and each slot's action (`context_menu::slots`).
 pub(super) fn run_menu(menu: &RunMenu, play: Hsla) -> (Vec<MenuEntry>, Vec<Option<MenuAction>>) {
     let mut entries = Vec::new();
@@ -997,9 +1008,7 @@ pub(super) fn run_menu(menu: &RunMenu, play: Hsla) -> (Vec<MenuEntry>, Vec<Optio
     let chosen = |t: &RunTarget| matches!(menu.selection, RunSelection::Config(s) if run::same_run(s, t));
     // A configuration's row (it selects it) and its buttons (run, debug).
     let row = |t: &RunTarget, actions: &mut Vec<Option<MenuAction>>| -> MenuEntry {
-        let tests = t.test.is_some() || t.name.starts_with("Test");
-        let icon = if tests { Icon::CircleCheck } else if t.name.starts_with("Run '") { Icon::FileCode } else { Icon::Terminal };
-        let mut entry = MenuEntry::item(t.name.clone(), icon).checked(chosen(t)).button(Icon::Play, Some(play));
+        let mut entry = MenuEntry::item(t.name.clone(), run_icon(t)).checked(chosen(t)).button(Icon::Play, Some(play));
         actions.push(Some(MenuAction::SelectRun(RunSelection::Config(t.clone()))));
         actions.push(Some(MenuAction::Launch(t.clone(), false)));
         if t.debug.is_some() {
