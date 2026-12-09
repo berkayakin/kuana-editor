@@ -1005,9 +1005,24 @@ fn project_targets_here(root: &Path, current: Option<(&Path, Language)>) -> Vec<
         let debug = Some(DebugSpec::Python { program: None, module: Some("pytest".into()), args: Vec::new() });
         add("pytest".into(), format!("{} -m pytest -v", python()), root, debug);
     }
-    if let Some((path, language)) = current {
+    if let Some(target) = current.and_then(|(path, language)| script_target_here(path, language)) {
+        out.push(target);
+    }
+    out
+}
+
+/// The file run as a whole by its language's interpreter or runner
+/// (`python3 file`, `node file`, `go run file`…): Run…'s entry for the
+/// current file, and Current File's last resort. None for languages that
+/// don't run a single file (Rust, C without a `main`).
+pub fn script_target(path: &Path, language: Language) -> Option<RunTarget> {
+    for_host(path, || script_target_here(path, language))
+}
+
+fn script_target_here(path: &Path, language: Language) -> Option<RunTarget> {
+    {
         let file = shell_quote(&path.to_string_lossy());
-        let dir = path.parent().unwrap_or(root);
+        let dir = path.parent().unwrap_or(path);
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (command, debug) = match language {
             Language::Python => {
@@ -1026,11 +1041,25 @@ fn project_targets_here(root: &Path, current: Option<(&Path, Language)>) -> Vec<
             Language::Extension(_) if language.name() == "Lyth" => (Some(format!("lyth run {file}")), None),
             _ => (None, None),
         };
-        if let Some(command) = command {
-            add(format!("Run '{name}'"), command, dir, debug);
-        }
+        let command = command?;
+        Some(RunTarget { name: format!("Run '{name}'"), command, cwd: dir.to_path_buf(), row: None, rows: 0..0, debug, test: None })
     }
-    out
+}
+
+/// What Run runs for the active file with Current File selected, given its
+/// gutter targets: its program (`main`, a script's `if __name__` block),
+/// else all its tests, else, when nothing in it runs, the file as a script.
+/// With `debug`, only what can be debugged.
+pub fn current_file_target(path: &Path, language: Language, targets: &[RunTarget], debug: bool) -> Option<RunTarget> {
+    let usable = |t: &RunTarget| !debug || t.debug.is_some();
+    let within = |inner: &RunTarget, outer: &RunTarget| inner.rows.start >= outer.rows.start && inner.rows.end <= outer.rows.end && inner.rows != outer.rows;
+    let program = targets.iter().find(|t| t.test.is_none() && !targets.iter().any(|o| o.test.is_some() && within(o, t)) && usable(t)).cloned();
+    let found = if targets.is_empty() {
+        script_target(path, language).filter(usable)
+    } else {
+        program.or_else(|| crate::test_explorer::file_target(path, &crate::test_explorer::nest(targets.to_vec())).filter(usable))
+    };
+    found.map(|t| RunTarget { row: None, rows: 0..0, ..t })
 }
 
 /// A Cargo crate written in Oxie: it builds with `oxie-build`, or has `src/main.oxi` / `src/lib.oxi`.
@@ -1349,6 +1378,60 @@ mod tests {
         );
         // Unquoted for labels and folders; values aren't expanded again.
         assert_eq!(expand_vars("test ${ZED_ROW}x", &vars, str::to_string), "test $ZED_FILEx");
+    }
+
+    /// What Run runs for the file with Current File selected.
+    fn current(language: Language, path: &Path, text: &str, debug: bool) -> Option<RunTarget> {
+        let syntax = crate::syntax::Syntax::new(language, &Rope::from_str(text));
+        let found = syntax.tree().map_or_else(Vec::new, |tree| file_targets(language, path, text, tree));
+        current_file_target(path, language, &found, debug)
+    }
+
+    #[test]
+    fn current_file_prefers_the_program() {
+        let src = "def test_a():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n";
+        let got = current(Language::Python, Path::new("/p/tool.py"), src, false).unwrap();
+        assert_eq!(got.name, "Run file");
+        assert_eq!((got.row, got.rows), (None, 0..0));
+        // A Rust program's tests don't take its place.
+        let src = "fn main() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {}\n}\n";
+        let dir = temp_project(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", src)]);
+        assert_eq!(current(Language::Rust, &dir.join("src/main.rs"), src, false).unwrap().name, "Run 'main'");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn current_file_runs_all_tests_of_a_test_file() {
+        let src = "def test_a():\n    pass\n\ndef test_b():\n    pass\n";
+        let path = Path::new("/p/test_calc.py");
+        let got = current(Language::Python, path, src, false).unwrap();
+        assert!(got.command.contains("-m pytest") && got.command.contains("test_calc.py"), "{}", got.command);
+        assert!(!got.command.contains("::"), "runs one test, not the file: {}", got.command);
+        assert!(current(Language::Python, path, src, true).is_some_and(|t| t.debug.is_some()));
+    }
+
+    #[test]
+    fn current_file_runs_a_plain_script() {
+        let path = PathBuf::from("/p/hello.py");
+        let got = current(Language::Python, &path, "print(1)\n", false).unwrap();
+        assert_eq!(got.command, format!("{} {}", python(), shell_quote(&path.to_string_lossy())));
+        assert_eq!(got.cwd, Path::new("/p"));
+        assert_eq!(got.debug, Some(DebugSpec::Python { program: Some(path), module: None, args: Vec::new() }));
+    }
+
+    #[test]
+    fn current_file_has_nothing_for_a_library() {
+        let src = "pub fn f() {}\n";
+        let dir = temp_project(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/lib.rs", src)]);
+        assert_eq!(current(Language::Rust, &dir.join("src/lib.rs"), src, false), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn current_file_debug_skips_what_cannot_be_debugged() {
+        let path = Path::new("/p/build.sh");
+        assert!(current(Language::Shell, path, "echo hi\n", false).is_some_and(|t| t.debug.is_none()));
+        assert_eq!(current(Language::Shell, path, "echo hi\n", true), None);
     }
 
     #[test]
