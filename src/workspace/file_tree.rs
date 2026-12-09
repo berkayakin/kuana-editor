@@ -278,44 +278,63 @@ impl Workspace {
         let subscription = cx.subscribe_in(&menu, window, |ws, _, event: &ContextMenuEvent, window, cx| match event {
             ContextMenuEvent::Chose(ix) => {
                 let action = ws.context_menu.as_ref().and_then(|m| m.actions.get(*ix).cloned().flatten());
-                // Closing refocuses the editor, so editor actions reach it.
-                ws.close_context_menu(window, cx);
-                match action {
-                    Some(MenuAction::Tree(action)) => ws.run_tree_action(action, window, cx),
-                    Some(MenuAction::Run(action)) => window.dispatch_action(action, cx),
-                    Some(MenuAction::CodeAction(server, action)) => ws.apply_code_action(server, action.raw, window, cx),
-                    Some(MenuAction::Tab(action, item)) => ws.run_tab_action(action, &item, window, cx),
-                    Some(MenuAction::LineEndings(crlf, editor)) => editor.update(cx, |e, cx| {
-                        e.doc.as_mut(cx).set_crlf(crlf);
-                        cx.emit(EditorEvent::Edited);
-                        cx.notify();
-                    }),
-                    Some(MenuAction::Encoding(encoding, editor)) => ws.choose_encoding(encoding, editor, window, cx),
-                    Some(MenuAction::Launch(target, true)) => ws.debug_target(target, window, cx),
-                    Some(MenuAction::Launch(target, false)) => ws.run_target(target, window, cx),
-                    Some(MenuAction::SelectRun(selection)) => ws.select_run(selection, cx),
-                    Some(MenuAction::Breakpoint(BreakpointEdit::Toggle, editor, row)) => editor.update(cx, |e, cx| e.toggle_breakpoint_at(row, cx)),
-                    Some(MenuAction::Breakpoint(edit, editor, row)) => ws.edit_breakpoint(edit, editor, row, window, cx),
-                    Some(MenuAction::Venv(choice)) => ws.set_venv(choice, cx),
-                    Some(MenuAction::ShowRepository(store)) => ws.show_repo(store, cx),
-                    Some(MenuAction::ChooseVenv) => ws.choose_venv_folder(window, cx),
-                    Some(MenuAction::Terminal(terminal)) => {
-                        if let Some((g, ix)) = ws.terminal_position(&terminal, cx) {
-                            ws.activate_terminal(g, ix, window, cx);
-                        }
-                    }
-                    Some(MenuAction::TerminalTab(action, terminal)) => ws.run_terminal_tab_action(action, terminal, window, cx),
-                    Some(MenuAction::OpenFile(path)) => ws.open_path(path, window, cx),
-                    Some(MenuAction::SaveBackground) => ws.save_background(false, false, cx),
-                    Some(MenuAction::Call(call)) => call(ws, window, cx),
-                    None => {}
-                }
+                ws.run_menu_action(action, window, cx);
+            }
+            ContextMenuEvent::ChoseButton(ix, b) => {
+                let action = ws.context_menu.as_ref().and_then(|m| m.buttons.get(*ix)?.get(*b).cloned());
+                ws.run_menu_action(action, window, cx);
             }
             ContextMenuEvent::Dismissed => ws.close_context_menu(window, cx),
             ContextMenuEvent::Neighbor(forward) => ws.step_app_menu(*forward, window, cx),
         });
-        self.context_menu = Some(OpenContextMenu { menu, position, actions, target, git_target: None, app_menu: None, corner: gpui::Corner::TopLeft, _subscription: subscription });
+        self.context_menu = Some(OpenContextMenu {
+            menu,
+            position,
+            actions,
+            buttons: Vec::new(),
+            target,
+            git_target: None,
+            app_menu: None,
+            corner: gpui::Corner::TopLeft,
+            _subscription: subscription,
+        });
         cx.notify();
+    }
+
+    /// What a context menu's item (or its button) does, once the menu's closed.
+    fn run_menu_action(&mut self, action: Option<MenuAction>, window: &mut Window, cx: &mut Context<Self>) {
+        // Closing refocuses the editor, so editor actions reach it.
+        self.close_context_menu(window, cx);
+        match action {
+            Some(MenuAction::Tree(action)) => self.run_tree_action(action, window, cx),
+            Some(MenuAction::Run(action)) => window.dispatch_action(action, cx),
+            Some(MenuAction::CodeAction(server, action)) => self.apply_code_action(server, action.raw, window, cx),
+            Some(MenuAction::Tab(action, item)) => self.run_tab_action(action, &item, window, cx),
+            Some(MenuAction::LineEndings(crlf, editor)) => editor.update(cx, |e, cx| {
+                e.doc.as_mut(cx).set_crlf(crlf);
+                cx.emit(EditorEvent::Edited);
+                cx.notify();
+            }),
+            Some(MenuAction::Encoding(encoding, editor)) => self.choose_encoding(encoding, editor, window, cx),
+            Some(MenuAction::Launch(target, true)) => self.debug_target(target, window, cx),
+            Some(MenuAction::Launch(target, false)) => self.run_target(target, window, cx),
+            Some(MenuAction::SelectRun(selection)) => self.select_run(selection, cx),
+            Some(MenuAction::Breakpoint(BreakpointEdit::Toggle, editor, row)) => editor.update(cx, |e, cx| e.toggle_breakpoint_at(row, cx)),
+            Some(MenuAction::Breakpoint(edit, editor, row)) => self.edit_breakpoint(edit, editor, row, window, cx),
+            Some(MenuAction::Venv(choice)) => self.set_venv(choice, cx),
+            Some(MenuAction::ShowRepository(store)) => self.show_repo(store, cx),
+            Some(MenuAction::ChooseVenv) => self.choose_venv_folder(window, cx),
+            Some(MenuAction::Terminal(terminal)) => {
+                if let Some((g, ix)) = self.terminal_position(&terminal, cx) {
+                    self.activate_terminal(g, ix, window, cx);
+                }
+            }
+            Some(MenuAction::TerminalTab(action, terminal)) => self.run_terminal_tab_action(action, terminal, window, cx),
+            Some(MenuAction::OpenFile(path)) => self.open_path(path, window, cx),
+            Some(MenuAction::SaveBackground) => self.save_background(false, false, cx),
+            Some(MenuAction::Call(call)) => call(self, window, cx),
+            None => {}
+        }
     }
 }
 

@@ -161,6 +161,9 @@ pub struct Settings {
     /// The computer stays awake while an agent session works: `true` unless
     /// set.
     pub agent_keep_awake: Option<bool>,
+    /// AI actions (Inline Assist, the agent's) in the editor's right-click
+    /// menu, once AI is set up: `true` unless set.
+    pub show_ai_actions: Option<bool>,
     /// The size of an agent session's text: its messages, answers, steps
     /// and composer (`agent_font_size()`).
     pub agent_font_size: Option<f32>,
@@ -627,6 +630,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "gemini_cli_integration",
     "agent_notifications",
     "agent_keep_awake",
+    "show_ai_actions",
     "agent_font_size",
     "dictation",
     "ai",
@@ -783,6 +787,12 @@ impl Settings {
     /// (`agent_keep_awake`, on unless set).
     pub fn agent_keep_awake(&self) -> bool {
         self.agent_keep_awake.unwrap_or(true)
+    }
+
+    /// Whether the editor's menu offers AI actions once AI is set up
+    /// (`show_ai_actions`, on unless set).
+    pub fn show_ai_actions(&self) -> bool {
+        self.show_ai_actions.unwrap_or(true)
     }
 
     /// An agent session's text size, in points (`agent_font_size`, 15
@@ -994,6 +1004,7 @@ impl Settings {
             "gemini_cli_integration" => self.gemini_cli_integration.is_some(),
             "agent_notifications" => self.agent_notifications.is_some(),
             "agent_keep_awake" => self.agent_keep_awake.is_some(),
+            "show_ai_actions" => self.show_ai_actions.is_some(),
             "agent_font_size" => self.agent_font_size.is_some(),
             "dictation" => self.dictation.is_some(),
             "ai" => self.ai.is_some(),
@@ -1415,6 +1426,9 @@ pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you
   // answer while you're elsewhere, and the computer kept awake while one works.
   // "agent_notifications": true,
   // "agent_keep_awake": true,
+  // AI actions (Inline Assist, Explain, Ask and Fix with Agent) in the
+  // editor's right-click menu; they show only once AI is set up.
+  // "show_ai_actions": true,
   // The size of an agent session's text: messages, answers, steps, composer.
   // "agent_font_size": 15,
   // Dictation (the mic in an agent's composer, Edit → Dictate): the language

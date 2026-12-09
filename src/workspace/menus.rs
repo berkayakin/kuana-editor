@@ -1,6 +1,7 @@
 //! Context menus: editor, Git panel files, tabs, terminal tabs, breakpoints.
 
 use super::*;
+use crate::context_menu::MenuBuilder;
 
 /// How long a move to the Trash runs before a toast says it's under way.
 const SLOW_TRASH: Duration = Duration::from_secs(2);
@@ -28,143 +29,158 @@ impl Workspace {
             let row = rope.byte_to_line(e.primary_selection().head.min(rope.len_bytes()));
             doc.diagnostics.iter().any(|d| d.severity.is_problem() && rope.byte_to_line(d.range.start.min(rope.len_bytes())) == row)
         };
-        let mut entries: Vec<MenuEntry> = Vec::new();
-        let mut actions: Vec<Option<MenuAction>> = Vec::new();
-        let mut add = |entry: MenuEntry, action: Option<MenuAction>| {
-            entries.push(entry);
-            actions.push(action);
-        };
+        // AI actions, once AI is set up (a model chosen, or an agent
+        // installed) and unless turned off: Inline Assist needs the model,
+        // the agent's actions either.
+        let show_ai = Settings::get(cx).show_ai_actions();
+        let model_ready = show_ai && Settings::get(cx).ai.clone().unwrap_or_default().choice().is_ok();
+        let agent_ready = model_ready
+            || (show_ai
+                && crate::agents::store::store(cx).is_some_and(|store| {
+                    store.read(cx).choices().iter().any(|c| c.id != crate::agents::store::KUANA_AGENT && c.installed)
+                }));
+        let claude = show_ai && claude;
+        let mut menu: MenuBuilder<MenuAction> = MenuBuilder::default();
         // An editor action with its shortcut hint.
         let run = |entry: MenuEntry, action: Box<dyn gpui::Action>| {
             (entry.shortcut(binding_label(&*action, window)), Some(MenuAction::Run(action)))
+        };
+        let runs = |items: Vec<(&'static str, Icon, Box<dyn gpui::Action>)>| -> Vec<(MenuEntry, Option<MenuAction>)> {
+            items.into_iter().map(|(label, icon, action)| run(MenuEntry::item(label, icon), action)).collect()
         };
         // In SQL files running comes first, as ⌘↩ does it.
         if path.as_deref().is_some_and(crate::database::is_sql_path) {
             // ⌘↩ is Submit's key, which the editor hands on in SQL files.
             let shortcut = binding_label(&editor::Submit, window);
-            add(MenuEntry::item("Run Statement", Icon::Play).shortcut(shortcut), Some(MenuAction::Run(Box::new(RunSqlStatement))));
-            let (entry, action) = run(MenuEntry::text("Run Script"), Box::new(RunSqlScript));
-            add(entry, action);
-            add(MenuEntry::Separator, None);
+            menu.section("Run");
+            menu.add(MenuEntry::item("Run Statement", Icon::Play).shortcut(shortcut), Some(MenuAction::Run(Box::new(RunSqlStatement))));
+            let (entry, action) = run(MenuEntry::item("Run Script", Icon::FileCode), Box::new(RunSqlScript));
+            menu.add(entry, action);
         }
-        // Code intelligence first, as in VS Code and JetBrains.
-        for (label, action) in [
-            ("Go to Declaration", Box::new(editor::GoToDeclaration) as Box<dyn gpui::Action>),
-            ("Go to Implementation", Box::new(editor::GoToImplementation)),
-            ("Find Usages", Box::new(editor::FindUsages)),
-            ("Call Hierarchy", Box::new(editor::CallHierarchy)),
-            ("Rename…", Box::new(editor::RenameSymbol)),
-            ("Show Context Actions", Box::new(editor::ShowContextActions)),
-            ("Reformat Code", Box::new(editor::ReformatCode)),
-        ] {
-            let (entry, action) = run(MenuEntry::text(label), action);
-            add(entry, action);
+        // A conflict at the caret: resolving it comes first.
+        if in_conflict {
+            menu.section("Conflict");
+            for (entry, action) in runs(vec![
+                ("Accept Current Change", Icon::ArrowUp, Box::new(editor::AcceptCurrent)),
+                ("Accept Incoming Change", Icon::ArrowDown, Box::new(editor::AcceptIncoming)),
+                ("Accept Both Changes", Icon::ChevronsDownUp, Box::new(editor::AcceptBoth)),
+                ("Accept Combination", Icon::GitCompare, Box::new(editor::AcceptCombination)),
+            ]) {
+                menu.add(entry, action);
+            }
         }
-        add(MenuEntry::Separator, None);
-        let (entry, action) = run(MenuEntry::text("Cut"), Box::new(editor::Cut));
-        add(entry, action);
+        // Code intelligence first, as in VS Code and JetBrains; the less
+        // used in submenus, as JetBrains' Go To and Refactor. Each group
+        // under a header, as the menu's sections.
+        menu.section("Code");
+        menu.submenu(
+            "Go To",
+            Some(Icon::ArrowRight),
+            runs(vec![
+                ("Declaration", Icon::Function, Box::new(editor::GoToDeclaration)),
+                ("Implementation", Icon::CodeXml, Box::new(editor::GoToImplementation)),
+                ("Call Hierarchy", Icon::FolderTree, Box::new(editor::CallHierarchy)),
+            ]),
+        );
+        for (entry, action) in runs(vec![
+            ("Find Usages", Icon::Search, Box::new(editor::FindUsages)),
+            ("Show Context Actions", Icon::Bolt, Box::new(editor::ShowContextActions)),
+        ]) {
+            menu.add(entry, action);
+        }
+        menu.submenu(
+            "Refactor",
+            Some(Icon::Replace),
+            runs(vec![("Rename…", Icon::Pencil, Box::new(editor::RenameSymbol)), ("Reformat Code", Icon::Braces, Box::new(editor::ReformatCode))]),
+        );
+        menu.section("Clipboard");
+        let (entry, action) = run(MenuEntry::item("Cut", Icon::Scissors), Box::new(editor::Cut));
+        menu.add(entry, action);
         let (entry, action) = run(MenuEntry::item("Copy", Icon::Copy), Box::new(editor::Copy));
-        add(entry, action);
+        menu.add(entry, action);
         let (entry, action) = run(MenuEntry::item("Paste", Icon::Clipboard), Box::new(editor::Paste));
-        add(entry, action);
-        add(MenuEntry::Separator, None);
-        for (label, action) in [
-            ("Comment with Line Comment", Box::new(editor::ToggleComment) as Box<dyn gpui::Action>),
-            ("Duplicate Line or Selection", Box::new(editor::DuplicateLine)),
-            ("Select All Occurrences", Box::new(editor::SelectAllOccurrences)),
-            ("Extend Selection", Box::new(editor::ExtendSelection)),
-        ] {
-            let (entry, action) = run(MenuEntry::text(label), action);
-            add(entry, action);
+        menu.add(entry, action);
+        if let Some(path) = &path {
+            let mut copies = vec![(MenuEntry::item("Copy Path", Icon::File), Some(MenuAction::Tree(TreeAction::CopyPath(path.clone()))))];
+            if self.in_project(path) {
+                copies.push((MenuEntry::item("Copy Relative Path", Icon::Link), Some(MenuAction::Tree(TreeAction::CopyRelativePath(path.clone())))));
+            }
+            menu.submenu("Copy Path", Some(Icon::Link), copies);
         }
-        add(MenuEntry::Separator, None);
-        if problem_here {
-            let (entry, action) = run(MenuEntry::item("Fix with Agent", Icon::Sparkle), Box::new(FixWithAgent));
-            add(entry, action);
+        menu.section("Edit");
+        let (entry, action) = run(MenuEntry::item("Comment with Line Comment", Icon::Hash), Box::new(editor::ToggleComment));
+        menu.add(entry, action);
+        menu.submenu(
+            "Selection",
+            Some(Icon::Type),
+            runs(vec![
+                ("Duplicate Line or Selection", Icon::Copy, Box::new(editor::DuplicateLine)),
+                ("Select All Occurrences", Icon::TextSearch, Box::new(editor::SelectAllOccurrences)),
+                ("Extend Selection", Icon::ExpandSelection, Box::new(editor::ExtendSelection)),
+            ]),
+        );
+
+        menu.section("Tools");
+        let mut ai = Vec::new();
+        if agent_ready && problem_here {
+            ai.push(run(MenuEntry::item("Fix with Agent", Icon::Bug), Box::new(FixWithAgent)));
         }
-        let (entry, action) = run(MenuEntry::item("Inline Assist…", Icon::Sparkle), Box::new(InlineAssist));
-        add(entry, action);
-        let (entry, action) = run(MenuEntry::text("Explain with Agent"), Box::new(ExplainWithAgent));
-        add(entry, action);
-        let (entry, action) = run(MenuEntry::text("Ask Agent"), Box::new(AskAgent));
-        add(entry, action);
+        if model_ready {
+            ai.push(run(MenuEntry::item("Inline Assist…", Icon::Sparkle), Box::new(InlineAssist)));
+        }
+        if agent_ready {
+            ai.push(run(MenuEntry::item("Explain with Agent", Icon::TextSearch), Box::new(ExplainWithAgent)));
+            ai.push(run(MenuEntry::item("Ask Agent", Icon::Keyboard), Box::new(AskAgent)));
+        }
         if claude {
-            let (entry, action) = run(MenuEntry::text("Add to Claude Context"), Box::new(AddToClaudeContext));
-            add(entry, action);
+            ai.push(run(MenuEntry::item("Add to Claude Context", Icon::Plus), Box::new(AddToClaudeContext)));
         }
+        menu.submenu("AI", Some(Icon::Sparkle), ai);
 
         // Git, when the file is in the repository.
         if let (Some(path), Some(repo)) = (path.as_ref(), self.repo(cx).as_ref())
             && path.starts_with(repo)
         {
-            add(MenuEntry::Separator, None);
-            add(MenuEntry::Header("Git".into()), None);
-            if in_conflict {
-                for (label, action) in [
-                    ("Accept Current Change", Box::new(editor::AcceptCurrent) as Box<dyn gpui::Action>),
-                    ("Accept Incoming Change", Box::new(editor::AcceptIncoming)),
-                    ("Accept Both Changes", Box::new(editor::AcceptBoth)),
-                    ("Accept Combination", Box::new(editor::AcceptCombination)),
-                ] {
-                    let (entry, action) = run(MenuEntry::text(label), action);
-                    add(entry, action);
-                }
-            }
+            let mut git = Vec::new();
             if has_change {
-                let (entry, action) = match change_staged {
+                git.push(match change_staged {
                     Some(true) => run(MenuEntry::item("Unstage Lines", Icon::Minus), Box::new(editor::UnstageHunk)),
                     _ => run(MenuEntry::item("Stage Lines", Icon::Plus), Box::new(editor::StageHunk)),
-                };
-                add(entry, action);
-                let (entry, action) = run(MenuEntry::item("Rollback Lines", Icon::Undo), Box::new(editor::RollbackHunk));
-                add(entry, action);
+                });
+                git.push(run(MenuEntry::item("Rollback Lines", Icon::Undo), Box::new(editor::RollbackHunk)));
             }
             if let Some(f) = self.git_status(cx).files.iter().find(|f| &f.path == path) {
-                add(
-                    MenuEntry::item("Show Diff", Icon::GitCompare),
-                    Some(MenuAction::Tree(TreeAction::ShowDiff(f.clone(), f.unstaged.is_none()))),
-                );
+                git.push((MenuEntry::item("Show Diff", Icon::GitCompare), Some(MenuAction::Tree(TreeAction::ShowDiff(f.clone(), f.unstaged.is_none())))));
             }
-            let (entry, action) = run(MenuEntry::item("Show History", Icon::History), Box::new(ShowFileHistory));
-            add(entry, action);
-            let (entry, action) = run(MenuEntry::item("Toggle Inline Git Blame", Icon::GitCommit), Box::new(editor::ToggleInlineBlame));
-            add(entry, action);
-            let (entry, action) = run(MenuEntry::item("Compare with Branch…", Icon::GitBranch), Box::new(CompareWithBranch));
-            add(entry, action);
+            git.push(run(MenuEntry::item("Show History", Icon::History), Box::new(ShowFileHistory)));
+            git.push(run(MenuEntry::item("Toggle Inline Git Blame", Icon::GitCommit), Box::new(editor::ToggleInlineBlame)));
+            git.push(run(MenuEntry::item("Compare with Branch…", Icon::GitBranch), Box::new(CompareWithBranch)));
+            menu.submenu("Git", Some(Icon::GitBranch), git);
         }
-        let (entry, action) = run(MenuEntry::item("Local History", Icon::History), Box::new(ShowLocalHistory));
-        add(entry, action);
+        let mut compare = vec![run(MenuEntry::item("Local History", Icon::History), Box::new(ShowLocalHistory))];
         if path.is_some() {
-            let (entry, action) = run(MenuEntry::item("Compare with Clipboard", Icon::GitCompare), Box::new(CompareWithClipboard));
-            add(entry, action);
-            let (entry, action) = run(MenuEntry::item("Compare With…", Icon::GitCompare), Box::new(CompareWithFile));
-            add(entry, action);
+            compare.push(run(MenuEntry::item("Compare with Clipboard", Icon::GitCompare), Box::new(CompareWithClipboard)));
+            compare.push(run(MenuEntry::item("Compare With…", Icon::GitCompare), Box::new(CompareWithFile)));
         }
+        menu.submenu("Local History and Compare", Some(Icon::History), compare);
 
-        add(MenuEntry::Separator, None);
-        let wrap_entry = if soft_wrap { MenuEntry::item("Soft-Wrap", Icon::Check) } else { MenuEntry::text("Soft-Wrap") };
-        let (entry, action) = run(wrap_entry, Box::new(editor::ToggleSoftWrap));
-        add(entry, action);
+        menu.section("View");
+        let (entry, action) = run(MenuEntry::item("Soft-Wrap", Icon::Menu).checked(soft_wrap), Box::new(editor::ToggleSoftWrap));
+        menu.add(entry, action);
         if !ext_entries.is_empty() {
-            add(MenuEntry::Separator, None);
+            menu.section("Extensions");
             for (entry, action) in ext_entries {
-                add(entry, action);
+                menu.add(entry, action);
             }
         }
-        if let Some(path) = path {
-            add(MenuEntry::Separator, None);
-            add(MenuEntry::item("Copy Path", Icon::Clipboard), Some(MenuAction::Tree(TreeAction::CopyPath(path.clone()))));
-            if self.in_project(&path) {
-                add(
-                    MenuEntry::item("Copy Relative Path", Icon::Clipboard),
-                    Some(MenuAction::Tree(TreeAction::CopyRelativePath(path.clone()))),
-                );
-            }
-            // A remote file isn't on this computer to show.
-            if !crate::fs::is_remote(&path) {
-                add(MenuEntry::item(reveal_label(), Icon::FolderOpen), Some(MenuAction::Tree(TreeAction::Reveal(path))));
-            }
+        // A remote file isn't on this computer to show.
+        if let Some(path) = path
+            && !crate::fs::is_remote(&path)
+        {
+            menu.section("File");
+            menu.add(MenuEntry::item(reveal_label(), Icon::FolderOpen), Some(MenuAction::Tree(TreeAction::Reveal(path))));
         }
+        let (entries, actions) = menu.finish();
         self.show_context_menu(entries, actions, position, None, window, cx);
     }
 

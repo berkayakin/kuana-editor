@@ -100,6 +100,8 @@ static ICONS: &[(&str, &[u8])] = icons![
     "stop",
     "sparkle",
     "mic",
+    "scissors",
+    "expand-selection",
 ];
 
 /// The app logo, sized for the 96pt welcome-screen mark (2x pixels).
@@ -259,6 +261,10 @@ pub enum Icon {
     Sparkle,
     /// Dictation.
     Mic,
+    /// Cut.
+    Scissors,
+    /// Extend Selection: a selection's corners around a line.
+    ExpandSelection,
 }
 
 impl Icon {
@@ -357,6 +363,8 @@ impl Icon {
             Icon::Stop => "icons/stop.svg",
             Icon::Sparkle => "icons/sparkle.svg",
             Icon::Mic => "icons/mic.svg",
+            Icon::Scissors => "icons/scissors.svg",
+            Icon::ExpandSelection => "icons/expand-selection.svg",
         }
     }
 }

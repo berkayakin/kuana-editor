@@ -25,7 +25,7 @@ use crate::{
     document_store::{DocumentStore, DocumentStoreEvent},
     branch_picker::{BranchPicker, BranchPickerEvent},
     clone_dialog::{self, CloneDialog, CloneDialogEvent},
-    context_menu::{ContextMenu, ContextMenuEvent, MenuEntry},
+    context_menu::{ContextMenu, ContextMenuEvent, MenuBuilder, MenuEntry},
     input_dialog::{InputDialog, InputDialogEvent},
     encoding::TextEncoding,
     watcher::{self, FsChange, GitPath, Watcher},
@@ -765,6 +765,9 @@ struct OpenContextMenu {
     menu: Entity<ContextMenu>,
     position: gpui::Point<Pixels>,
     actions: Vec<Option<MenuAction>>,
+    /// Each item's buttons' actions, by the item's index (the run widget's
+    /// ▶ and 🐞; see `ContextMenuEvent::ChoseButton`).
+    buttons: Vec<Vec<MenuAction>>,
     /// The tree entry that was right-clicked (highlighted while open).
     target: Option<PathBuf>,
     /// The Git panel row that was right-clicked: relative path, staged.

@@ -172,21 +172,17 @@ impl Workspace {
         let recent = self.recent_runs.clone();
         let menu = RunMenu { file, current, selection: &selection, recent: &recent, all: &all, project: self.folders.is_some() };
         let play = crate::ui::chrome_theme(Theme::get(cx)).success.into();
-        let (entries, actions) = run_menu(&menu, play);
-        let (position, corner, left) = match anchor {
-            // The submenu opens on the left when the menu and it wouldn't fit
-            // beside each other on the right (a narrow window).
-            RunMenuAnchor::Below(b) => {
-                let left = b.left() + px(SUBMENU_ROOM) > self.viewport.width;
-                (b.bottom_left() + point(px(0.), px(4.)), gpui::Corner::TopLeft, left)
-            }
-            RunMenuAnchor::Beside(b, false) => (b.top_right() + point(px(6.), px(0.)), gpui::Corner::TopLeft, false),
-            RunMenuAnchor::Beside(b, true) => (b.origin - point(px(6.), px(0.)), gpui::Corner::TopRight, true),
+        let RunMenuParts { entries, actions, buttons } = run_menu(&menu, play);
+        // Its submenu goes on the side with room (`context_menu`).
+        let (position, corner) = match anchor {
+            RunMenuAnchor::Below(b) => (b.bottom_left() + point(px(0.), px(4.)), gpui::Corner::TopLeft),
+            RunMenuAnchor::Beside(b, false) => (b.top_right() + point(px(6.), px(0.)), gpui::Corner::TopLeft),
+            RunMenuAnchor::Beside(b, true) => (b.origin - point(px(6.), px(0.)), gpui::Corner::TopRight),
         };
         self.show_context_menu(entries, actions, position, None, window, cx);
         if let Some(open) = &mut self.context_menu {
             open.corner = corner;
-            open.menu.update(cx, |m, _| m.set_open_left(left));
+            open.buttons = buttons;
         }
     }
 
@@ -984,9 +980,6 @@ impl Workspace {
     }
 }
 
-/// About the dropdown and its submenu side by side (each about 220pt wide).
-const SUBMENU_ROOM: f32 = 460.;
-
 /// Where the run widget's dropdown opens: under the title bar's
 /// configuration button, or beside the activity bar's Run (true: the bar is
 /// on the window's right, so it opens leftward).
@@ -1028,107 +1021,133 @@ pub(super) fn run_icon(t: &RunTarget) -> Icon {
     }
 }
 
-/// The dropdown's entries and each slot's action (`context_menu::slots`).
-pub(super) fn run_menu(menu: &RunMenu, play: Hsla) -> (Vec<MenuEntry>, Vec<Option<MenuAction>>) {
-    let mut entries = Vec::new();
-    let mut actions = Vec::new();
+/// The run widget's dropdown: its entries, each one's action, and each
+/// item's buttons' actions (by the item's index).
+pub(super) struct RunMenuParts {
+    pub entries: Vec<MenuEntry>,
+    pub actions: Vec<Option<MenuAction>>,
+    pub buttons: Vec<Vec<MenuAction>>,
+}
+
+/// The dropdown's entries: Current File, Recent, All Configurations (a
+/// submenu) and Edit Configurations…. A row selects its configuration; its
+/// ▶ / 🐞 run or debug it once.
+pub(super) fn run_menu(menu: &RunMenu, play: Hsla) -> RunMenuParts {
+    // An item with its row's action and its buttons' actions.
+    type Row = (MenuEntry, Option<MenuAction>, Vec<MenuAction>);
+    let with_buttons = |entry: MenuEntry, select: RunSelection, target: Option<&RunTarget>| -> Row {
+        let (mut entry, mut buttons) = (entry, Vec::new());
+        if let Some(t) = target {
+            if runnable(t, false).is_some() {
+                entry = entry.button(Icon::Play, Some(play));
+                buttons.push(MenuAction::Launch(t.clone(), false));
+            }
+            if t.debug.is_some() {
+                entry = entry.button(Icon::Bug, None);
+                buttons.push(MenuAction::Launch(t.clone(), true));
+            }
+        }
+        (entry, Some(MenuAction::SelectRun(select)), buttons)
+    };
     let chosen = |t: &RunTarget| matches!(menu.selection, RunSelection::Config(s) if run::same_run(s, t));
-    // A configuration's row (it selects it) and its buttons (run, debug).
-    let row = |t: &RunTarget, actions: &mut Vec<Option<MenuAction>>| -> MenuEntry {
-        let mut entry = MenuEntry::item(t.name.clone(), run_icon(t)).checked(chosen(t));
-        actions.push(Some(MenuAction::SelectRun(RunSelection::Config(t.clone()))));
-        if runnable(t, false).is_some() {
-            entry = entry.button(Icon::Play, Some(play));
-            actions.push(Some(MenuAction::Launch(t.clone(), false)));
-        }
-        if t.debug.is_some() {
-            entry = entry.button(Icon::Bug, None);
-            actions.push(Some(MenuAction::Launch(t.clone(), true)));
-        }
-        entry
+    let config = |t: &RunTarget| -> Row {
+        let entry = MenuEntry::item(t.name.clone(), run_icon(t)).checked(chosen(t));
+        with_buttons(entry, RunSelection::Config(t.clone()), Some(t))
     };
 
-    let mut current = MenuEntry::item("Current File", Icon::FileCode).hint(menu.file.clone()).checked(menu.selection.is_current_file());
-    actions.push(Some(MenuAction::SelectRun(RunSelection::CurrentFile)));
-    if let Some(target) = &menu.current {
-        current = current.button(Icon::Play, Some(play));
-        actions.push(Some(MenuAction::Launch(target.clone(), false)));
-        if target.debug.is_some() {
-            current = current.button(Icon::Bug, None);
-            actions.push(Some(MenuAction::Launch(target.clone(), true)));
-        }
-    }
-    entries.push(current);
+    let mut builder = MenuBuilder::default();
+    let mut buttons: Vec<Vec<MenuAction>> = Vec::new();
+    let mut add = |builder: &mut MenuBuilder<MenuAction>, (entry, action, row_buttons): Row| {
+        builder.add(entry, action);
+        buttons.resize(builder.len() - 1, Vec::new());
+        buttons.push(row_buttons);
+    };
 
+    let current = MenuEntry::item("Current File", Icon::FileCode).hint(menu.file.clone()).checked(menu.selection.is_current_file());
+    add(&mut builder, with_buttons(current, RunSelection::CurrentFile, menu.current.as_ref()));
     if !menu.recent.is_empty() {
-        entries.push(MenuEntry::Separator);
-        actions.push(None);
-        entries.push(MenuEntry::Header("Recent".into()));
-        actions.push(None);
+        builder.section("Recent");
         for target in menu.recent {
-            entries.push(row(target, &mut actions));
+            add(&mut builder, config(target));
         }
     }
-
-    entries.push(MenuEntry::Separator);
-    actions.push(None);
+    builder.separator();
     if !menu.all.is_empty() {
-        let children = menu.all.iter().map(|t| row(t, &mut actions)).collect();
-        entries.push(MenuEntry::submenu("All Configurations", Some(Icon::FileText), children).hint(Some(menu.all.len().to_string())));
+        // The submenu's row, then its items: their buttons follow them.
+        let first = builder.len() + 1;
+        let rows: Vec<Row> = menu.all.iter().map(config).collect();
+        let (children, child_buttons): (Vec<_>, Vec<_>) = rows.into_iter().map(|(e, a, b)| ((e, a), b)).unzip();
+        builder.submenu("All Configurations", Some(Icon::FileText), children);
+        buttons.resize(first, Vec::new());
+        buttons.extend(child_buttons);
     }
-    entries.push(MenuEntry::item("Edit Configurations…", Icon::Settings));
     let edit: Box<dyn gpui::Action> = if menu.project { Box::new(OpenProjectSettings) } else { Box::new(OpenSettingsFile) };
-    actions.push(Some(MenuAction::Run(edit)));
-    (entries, actions)
+    builder.add(MenuEntry::item("Edit Configurations…", Icon::Settings), Some(MenuAction::Run(edit)));
+    let (entries, actions) = builder.finish();
+    buttons.resize(entries.len(), Vec::new());
+    RunMenuParts { entries, actions, buttons }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context_menu::{MenuEntry, slot_of, slots};
 
     fn target(name: &str) -> RunTarget {
         RunTarget { name: name.into(), command: name.into(), cwd: "/p".into(), row: None, rows: 0..0, debug: None, test: None }
     }
 
+    fn label(entry: &MenuEntry) -> &str {
+        match entry {
+            MenuEntry::Item { label, .. } | MenuEntry::Submenu { label, .. } | MenuEntry::Header(label) => label.as_ref(),
+            MenuEntry::Separator => "-",
+        }
+    }
+
+    /// The entry labelled `name`, its index.
+    fn find(menu: &RunMenuParts, name: &str) -> usize {
+        menu.entries.iter().position(|e| label(e) == name).unwrap()
+    }
+
     #[test]
-    fn run_menu_actions_match_its_slots() {
+    fn run_menu_actions_and_buttons_match_its_entries() {
         let python = DebugSpec::Python { program: Some("/p/a.py".into()), module: None, args: Vec::new() };
         let current = RunTarget { debug: Some(python), ..target("Run 'a.py'") };
         let recent = vec![target("Dev server")];
         let all = vec![target("Dev server"), target("npm test")];
         let selection = RunSelection::Config(target("Dev server"));
         let menu = RunMenu { file: Some("a.py".into()), current: Some(current), selection: &selection, recent: &recent, all: &all, project: true };
-        let (entries, actions) = run_menu(&menu, Hsla::default());
-        assert_eq!(slots(&entries), actions.len());
-        // Current File, its ▶ and 🐞; then the separator and Recent's header.
-        assert!(matches!(&entries[0], MenuEntry::Item { checked: false, .. }));
-        assert!(matches!(&actions[0], Some(MenuAction::SelectRun(RunSelection::CurrentFile))));
-        assert!(matches!(&actions[2], Some(MenuAction::Launch(t, true)) if t.name == "Run 'a.py'"));
-        // A recent run: its row selects it (checked, it's the choice), its ▶ runs it.
-        assert!(matches!(&entries[3], MenuEntry::Item { checked: true, .. }));
-        let row = slot_of(&entries, &[3]);
-        assert!(matches!(&actions[row], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "Dev server"));
-        assert!(matches!(&actions[row + 1], Some(MenuAction::Launch(t, false)) if t.name == "Dev server"));
-        // All Configurations' second (after Recent's run and a separator).
-        assert!(matches!(&entries[5], MenuEntry::Submenu { .. }));
-        let npm = slot_of(&entries, &[5, 1]);
-        assert!(matches!(&actions[npm], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "npm test"));
-        assert!(matches!(actions.last(), Some(Some(MenuAction::Run(_)))));
+        let parts = run_menu(&menu, Hsla::default());
+        assert_eq!(parts.entries.len(), parts.actions.len());
+        assert_eq!(parts.entries.len(), parts.buttons.len());
+        let labels: Vec<&str> = parts.entries.iter().map(label).collect();
+        assert_eq!(labels, ["Current File", "-", "Recent", "Dev server", "-", "All Configurations", "Dev server", "npm test", "Edit Configurations…"]);
+        // Current File: its row selects it, its ▶ and 🐞 run and debug what it runs.
+        assert!(matches!(&parts.entries[0], MenuEntry::Item { checked: false, .. }));
+        assert!(matches!(&parts.actions[0], Some(MenuAction::SelectRun(RunSelection::CurrentFile))));
+        assert!(matches!(&parts.buttons[0][..], [MenuAction::Launch(_, false), MenuAction::Launch(t, true)] if t.name == "Run 'a.py'"));
+        // A recent run: checked (it's the choice); its ▶ runs it.
+        assert!(matches!(&parts.entries[3], MenuEntry::Item { checked: true, .. }));
+        assert!(matches!(&parts.actions[3], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "Dev server"));
+        assert!(matches!(&parts.buttons[3][..], [MenuAction::Launch(t, false)] if t.name == "Dev server"));
+        // In the submenu, buttons stay with their own rows.
+        let npm = find(&parts, "npm test");
+        assert!(matches!(&parts.actions[npm], Some(MenuAction::SelectRun(RunSelection::Config(t))) if t.name == "npm test"));
+        assert!(matches!(&parts.buttons[npm][..], [MenuAction::Launch(t, false)] if t.name == "npm test"));
+        assert!(parts.buttons[find(&parts, "All Configurations")].is_empty());
+        assert!(matches!(parts.actions.last(), Some(Some(MenuAction::Run(_)))));
     }
 
     #[test]
     fn debug_only_configurations_get_no_run_button() {
         // `.vscode/launch.json`'s: a debug session, no command.
-        let node = DebugSpec::Python { program: Some("/p/a.py".into()), module: None, args: Vec::new() };
-        let launch = RunTarget { command: String::new(), debug: Some(node), ..target("Attach") };
+        let python = DebugSpec::Python { program: Some("/p/a.py".into()), module: None, args: Vec::new() };
+        let launch = RunTarget { command: String::new(), debug: Some(python), ..target("Attach") };
         let recent = vec![launch.clone()];
         let menu = RunMenu { file: None, current: None, selection: &RunSelection::CurrentFile, recent: &recent, all: &[], project: true };
-        let (entries, actions) = run_menu(&menu, Hsla::default());
-        assert_eq!(slots(&entries), actions.len());
-        let row = slot_of(&entries, &[3]);
-        assert!(matches!(&entries[3], MenuEntry::Item { buttons, .. } if buttons.len() == 1));
-        assert!(matches!(&actions[row + 1], Some(MenuAction::Launch(_, true))));
+        let parts = run_menu(&menu, Hsla::default());
+        let row = find(&parts, "Attach");
+        assert!(matches!(&parts.entries[row], MenuEntry::Item { buttons, .. } if buttons.len() == 1));
+        assert!(matches!(&parts.buttons[row][..], [MenuAction::Launch(_, true)]));
         // Run doesn't take it either.
         assert!(runnable(&launch, false).is_none());
         assert!(runnable(&launch, true).is_some());
@@ -1137,10 +1156,10 @@ mod tests {
     #[test]
     fn run_menu_without_recent_runs_or_a_file() {
         let menu = RunMenu { file: None, current: None, selection: &RunSelection::CurrentFile, recent: &[], all: &[], project: false };
-        let (entries, actions) = run_menu(&menu, Hsla::default());
-        assert_eq!(slots(&entries), actions.len());
-        assert!(!entries.iter().any(|e| matches!(e, MenuEntry::Header(_) | MenuEntry::Submenu { .. })));
+        let parts = run_menu(&menu, Hsla::default());
+        let labels: Vec<&str> = parts.entries.iter().map(label).collect();
+        assert_eq!(labels, ["Current File", "-", "Edit Configurations…"]);
         // Current File, without buttons when there's nothing to run, and checked.
-        assert!(matches!(&entries[0], MenuEntry::Item { checked: true, buttons, .. } if buttons.is_empty()));
+        assert!(matches!(&parts.entries[0], MenuEntry::Item { checked: true, buttons, .. } if buttons.is_empty()));
     }
 }
