@@ -30,20 +30,20 @@ pub struct Finding {
 }
 
 const MANIFEST_KEYS: &[&str] =
-    &["id", "name", "version", "schema_version", "description", "authors", "repository", "grammars", "language_servers", "debug_adapters", "kuana"];
+    &["id", "name", "version", "schema_version", "description", "authors", "repository", "grammars", "language_servers", "debug_adapters", "debug_locators", "kuana"];
 /// Zed's, for things Kuana doesn't run (code, AI features).
 const ZED_MANIFEST_KEYS: &[&str] =
-    &["lib", "slash_commands", "context_servers", "indexed_docs_providers", "snippets", "capabilities", "agent_servers", "themes", "icon_themes", "languages", "debug_locators"];
+    &["lib", "slash_commands", "context_servers", "indexed_docs_providers", "snippets", "capabilities", "agent_servers", "themes", "icon_themes", "languages"];
 const LANGUAGE_KEYS: &[&str] = &[
     "name", "grammar", "path_suffixes", "line_comments", "line_comment", "block_comment", "tab_size", "hard_tabs", "formatter", "language_id",
-    "brackets", "decrease_indent_pattern", "decrease_indent_patterns", "postfix",
+    "brackets", "decrease_indent_pattern", "decrease_indent_patterns", "postfix", "debuggers",
 ];
 const ZED_LANGUAGE_KEYS: &[&str] = &[
     "autoclose_before", "word_characters", "completion_query_characters", "linked_edit_characters", "code_fence_block_name",
     "first_line_pattern", "prettier_parser_name", "prettier_plugins", "scope_opt_in_language_servers", "increase_indent_pattern",
     "collapsed_placeholder", "documentation", "documentation_comment",
     "wrap_characters", "jsx_tag_auto_close", "hidden", "auto_indent_using_last_non_empty_line", "auto_indent_on_paste", "overrides",
-    "soft_wrap", "ignored_import_segments", "import_path_strip_regex", "debuggers", "rewrap_prefixes", "unordered_list", "ordered_list",
+    "soft_wrap", "ignored_import_segments", "import_path_strip_regex", "rewrap_prefixes", "unordered_list", "ordered_list",
     "task_list", "libraries", "modeline_aliases", "kernel_language_names",
 ];
 
@@ -96,7 +96,7 @@ pub fn check(dir: &Path) -> Vec<Finding> {
     if runs_code {
         let adapters = manifest.get("debug_adapters").and_then(Value::as_table).into_iter().flatten();
         for (id, _) in adapters.filter(|(_, adapter)| adapter.get("command").is_none()) {
-            add(Level::Note, format!("debug adapter {id}: its code starts it, which Kuana doesn't run yet"));
+            add(Level::Note, format!("debug adapter {id}: its code starts it"));
         }
         match super::wasm::check(dir, &info.id) {
             Ok(()) => add(Level::Note, "extension.wasm: its code loads".into()),

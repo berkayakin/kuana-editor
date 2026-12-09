@@ -1,8 +1,9 @@
 //! Zed extensions' own code: `extension.wasm`, a WebAssembly component built
 //! against Zed's extension API, run with wasmtime. Kuana runs it for language
-//! servers only: the command that starts one (the code may download the
-//! server first), its initialization options and its workspace
-//! configuration. API 0.6.0 and 0.7.0 share one interface (`wit/`, from Zed's
+//! servers (the command that starts one, which the code may download first,
+//! its initialization options and its workspace configuration) and debuggers
+//! (`debug`: adapters and the locators that turn tasks into programs to
+//! launch). API 0.6.0 and 0.7.0 share one interface (`wit/`, from Zed's
 //! `zed_extension_api` crate); other extensions keep Kuana's guess
 //! (`extensions::KNOWN_SERVERS`).
 //!
@@ -14,8 +15,8 @@
 //! (by Zed's server id). Running a program (`process`) needs the project to be
 //! trusted. A call may run only so much of the code (`FUEL`), in so much
 //! memory (`MEMORY`), for so long (`CALL_DEADLINE`; a program it runs,
-//! `COMMAND_TIMEOUT`). Slash commands, context servers, the docs database and
-//! debug adapters answer with errors.
+//! `COMMAND_TIMEOUT`). Slash commands, context servers and the docs database
+//! answer with errors.
 
 use std::{
     collections::HashMap,
@@ -40,6 +41,9 @@ use wasmtime::{
 use wasmtime_wasi::{DirPerms, FilePerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::{lsp::servers, settings::LspSettings};
+
+mod debug;
+pub use debug::WasmDebugger;
 
 wasmtime::component::bindgen!({
     world: "extension",
@@ -810,7 +814,7 @@ impl HostKeyValueStore for State {
     }
 }
 
-const UNSUPPORTED: &str = "Kuana runs extensions' language servers only";
+const UNSUPPORTED: &str = "Kuana runs extensions' language servers and debuggers only";
 
 impl zed::extension::common::Host for State {}
 impl zed::extension::context_server::Host for State {}
@@ -818,8 +822,8 @@ impl zed::extension::lsp::Host for State {}
 impl zed::extension::slash_command::Host for State {}
 
 impl zed::extension::dap::Host for State {
-    fn resolve_tcp_template(&mut self, _template: TcpArgumentsTemplate) -> Result<TcpArguments, String> {
-        Err(UNSUPPORTED.into())
+    fn resolve_tcp_template(&mut self, template: TcpArgumentsTemplate) -> Result<TcpArguments, String> {
+        debug::resolve_tcp(template)
     }
 }
 

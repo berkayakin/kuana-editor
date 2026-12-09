@@ -20,6 +20,7 @@ use crate::{
 };
 
 /// How to start an adapter.
+#[derive(Debug, Default)]
 pub struct Adapter {
     /// `adapterID` for `initialize`.
     pub id: &'static str,
@@ -27,6 +28,10 @@ pub struct Adapter {
     pub args: Vec<String>,
     /// Listens on this port instead of talking over stdio (Delve).
     pub port: Option<u16>,
+    /// Added to its environment.
+    pub env: Vec<(String, String)>,
+    /// Where it runs, when not where the debugged program does.
+    pub cwd: Option<PathBuf>,
 }
 
 /// A debug adapter Kuana can start: built in (lldb-dap, Delve, debugpy,
@@ -121,7 +126,7 @@ impl DebugAdapter for ExtensionAdapter {
             .ok_or_else(|| format!("The {} debugger needs {}, which isn't installed", self.id, self.command))?;
         let port = if self.tcp { Some(crate::dap::free_port().map_err(|e| e.to_string())?) } else { None };
         let args = self.args.iter().map(|a| port.map_or(a.clone(), |p| a.replace("{port}", &p.to_string()))).collect();
-        Ok(Adapter { id: self.id, program, args, port })
+        Ok(Adapter { id: self.id, program, args, port, ..Adapter::default() })
     }
 }
 
@@ -171,21 +176,26 @@ fn adapter_for(spec: &DebugSpec) -> Option<&'static dyn DebugAdapter> {
         DebugSpec::Go { .. } => &Delve,
         DebugSpec::Python { .. } => &Debugpy,
         DebugSpec::Node { .. } => &JsDebug,
-        // What the process runs decides; anything else is native code.
-        DebugSpec::Attach { program, .. } => {
-            let name = program.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if name == "node" {
-                &JsDebug
-            } else if name.starts_with("python") {
-                &Debugpy
-            } else if is_go_program(program) {
-                &Delve
-            } else {
-                &LldbDap
-            }
-        }
+        DebugSpec::Attach { program, .. } => attach_adapter(program).unwrap_or(&LldbDap),
         DebugSpec::Config { adapter, .. } => return find_adapter(adapter),
+        // Started by the extension's code (`extension::plan`), never here.
+        DebugSpec::Task { .. } => return None,
     })
+}
+
+/// The adapter for attaching to a process running `program`, when what it
+/// runs says (Node, Python, Go); anything else may be native code.
+pub fn attach_adapter(program: &Path) -> Option<&'static dyn DebugAdapter> {
+    let name = program.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if name == "node" {
+        Some(&JsDebug)
+    } else if name.starts_with("python") {
+        Some(&Debugpy)
+    } else if is_go_program(program) {
+        Some(&Delve)
+    } else {
+        None
+    }
 }
 
 /// The adapter for `spec`, started, or what to install when it's missing.
@@ -210,14 +220,14 @@ fn lldb_dap(cwd: &Path) -> Result<Adapter, String> {
         .or_else(|| xcrun_lldb_dap(cwd))
         .or_else(|| find_program(cwd, "lldb-vscode"))
         .ok_or("Debugging Rust, C and C++ needs lldb-dap: install Xcode's command line tools (xcode-select --install) or LLVM.")?;
-    Ok(Adapter { id: "lldb-dap", program, args: Vec::new(), port: None })
+    Ok(Adapter { id: "lldb-dap", program, ..Adapter::default() })
 }
 
 fn delve(cwd: &Path) -> Result<Adapter, String> {
     let program = find_program(cwd, "dlv").ok_or("Debugging Go needs Delve: go install github.com/go-delve/delve/cmd/dlv@latest")?;
     let port = crate::dap::free_port().map_err(|e| e.to_string())?;
     let args = vec!["dap".into(), format!("--listen=127.0.0.1:{port}")];
-    Ok(Adapter { id: "go", program, args, port: Some(port) })
+    Ok(Adapter { id: "go", program, args, port: Some(port), ..Adapter::default() })
 }
 
 fn debugpy(cwd: &Path) -> Result<Adapter, String> {
@@ -233,7 +243,7 @@ fn debugpy(cwd: &Path) -> Result<Adapter, String> {
     if !has_debugpy {
         return Err(format!("Debugging Python needs debugpy: {} -m pip install debugpy", python.display()));
     }
-    Ok(Adapter { id: "python", program: python, args: vec!["-m".into(), "debugpy.adapter".into()], port: None })
+    Ok(Adapter { id: "python", program: python, args: vec!["-m".into(), "debugpy.adapter".into()], ..Adapter::default() })
 }
 
 /// Microsoft's js-debug, as its standalone DAP server: `js-debug-adapter` on
@@ -242,7 +252,7 @@ fn js_debug(cwd: &Path) -> Result<Adapter, String> {
     let port = crate::dap::free_port().map_err(|e| e.to_string())?;
     let listen = vec![port.to_string(), "127.0.0.1".to_string()];
     if let Some(program) = find_program(cwd, "js-debug-adapter") {
-        return Ok(Adapter { id: "pwa-node", program, args: listen, port: Some(port) });
+        return Ok(Adapter { id: "pwa-node", program, args: listen, port: Some(port), ..Adapter::default() });
     }
     // Kuana's own copy is this computer's.
     if crate::fs::is_remote(cwd) {
@@ -257,7 +267,7 @@ fn js_debug(cwd: &Path) -> Result<Adapter, String> {
     let node = servers::which("node").ok_or("Debugging JavaScript needs Node.js on PATH.")?;
     let mut args = vec![server.to_string_lossy().into_owned()];
     args.extend(listen);
-    Ok(Adapter { id: "pwa-node", program: node, args, port: Some(port) })
+    Ok(Adapter { id: "pwa-node", program: node, args, port: Some(port), ..Adapter::default() })
 }
 
 /// Go executables carry build info that `go version` reads: "<path>: go1.22.1".
@@ -376,7 +386,7 @@ pub fn launch_arguments(spec: &DebugSpec, cwd: &Path, program: Option<&Path>, ad
             // Source maps for the project's code (TypeScript), not its dependencies'.
             "resolveSourceMapLocations": ["**", "!**/node_modules/**"],
         }),
-        DebugSpec::Attach { pid, program } => match adapter_id {
+        DebugSpec::Attach { pid, program, .. } => match adapter_id {
             "go" => json!({ "mode": "local", "processId": pid }),
             "python" => json!({ "processId": pid, "justMyCode": true }),
             // The inspector's port comes from `open_node_inspector`.
@@ -397,6 +407,8 @@ pub fn launch_arguments(spec: &DebugSpec, cwd: &Path, program: Option<&Path>, ad
             }
             config
         }
+        // The extension's code makes these (`extension::plan`).
+        DebugSpec::Task { .. } => Value::Null,
     }
 }
 
@@ -649,10 +661,16 @@ pub fn cargo_build(cwd: &Path, args: &[String], build: &Build, on_line: impl FnM
     pick_executable(&artifacts, args).map(|p| crate::fs::from_host(cwd, &p.to_string_lossy())).ok_or_else(|| "cargo didn't build an executable for this".into())
 }
 
-/// Runs a native program's build commands in order (each a program and
-/// its arguments), their output to `on_line`; stops at the first that
-/// fails. Blocks: run it off the main thread.
-pub fn native_build(cwd: &Path, steps: &[Vec<String>], build: &Build, mut on_line: impl FnMut(String) + Send + 'static) -> Result<(), String> {
+/// Runs build commands in order (each a program and its arguments, with
+/// `env` added), their output to `on_line`; stops at the first that fails.
+/// Blocks: run it off the main thread.
+pub fn native_build(
+    cwd: &Path,
+    steps: &[Vec<String>],
+    env: &[(String, String)],
+    build: &Build,
+    mut on_line: impl FnMut(String) + Send + 'static,
+) -> Result<(), String> {
     for step in steps {
         let Some((program, args)) = step.split_first() else { continue };
         on_line(format!("$ {}", step.join(" ")));
@@ -662,6 +680,7 @@ pub fn native_build(cwd: &Path, steps: &[Vec<String>], build: &Build, mut on_lin
             .current_dir(cwd)
             .env("PATH", servers::search_path())
             .env("CLICOLOR_FORCE", "0")
+            .envs(env.iter().cloned())
             .stdin(crate::exec::Stdio::null())
             .stdout(crate::exec::Stdio::piped())
             .stderr(crate::exec::Stdio::piped());
@@ -810,7 +829,7 @@ mod tests {
         let node = DebugSpec::Node { runtime: "npm".into(), args: vec!["run".into(), "dev".into()] };
         let launch = launch_arguments(&node, Path::new("/p"), None, "pwa-node");
         assert_eq!((launch["type"].as_str(), launch["runtimeArgs"][1].as_str()), (Some("pwa-node"), Some("dev")));
-        let attach = DebugSpec::Attach { pid: 42, program: "/usr/local/bin/node".into() };
+        let attach = DebugSpec::Attach { pid: 42, program: "/usr/local/bin/node".into(), adapter: None };
         assert_eq!(request(&attach), "attach");
         assert_eq!(launch_arguments(&attach, Path::new("/p"), None, "pwa-node")["request"], "attach");
         assert_eq!(inspector_port("node --inspect=127.0.0.1:9333 server.js"), Some(9333));

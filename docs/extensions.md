@@ -176,8 +176,18 @@ change. It runs sandboxed in the same runtime as grammars, with limits on how lo
 how much memory it takes; it can reach the network only through Kuana (GitHub releases, HTTP, npm
 with Kuana's Node.js), and runs programs only for trusted projects. A built-in language's own server
 still comes first, so an extension's server for the same program (PHP's intelephense, HTML's)
-doesn't start beside it. Extensions' other code (slash commands, context servers, debug adapters,
-completion labels) isn't run.
+doesn't start beside it.
+
+The same code starts the debuggers an extension declares without a `command` (C#'s `netcoredbg`):
+it may download the adapter first, and makes the configuration it's sent. Its **locators**
+(`[debug_locators]`) let you debug its language's tasks: the ▶ on a C# `Main` offers Debug, which
+builds with the command the locator gives (its output in the Debug console), then debugs what the
+build made. They also start configurations naming the adapter in `.zed/debug.json` or
+`.vscode/launch.json`, and attach to processes (Attach to Process asks which debugger, when Kuana
+can't tell from the program). `dap.<adapter>.binary` in your settings is a copy you installed,
+which the extension's code may use instead of downloading one. Extensions' debuggers run on this
+computer, so they don't debug remote projects yet. Extensions' other code (slash commands, context
+servers, completion labels) isn't run.
 
 Icon themes are chosen with `icon_theme` (Settings → Appearance → Icon theme); without one, Kuana uses
 its built-in Charmed Icons.

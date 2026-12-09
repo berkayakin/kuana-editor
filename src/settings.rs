@@ -63,6 +63,10 @@ pub struct Settings {
     /// its settings, initialization options and program. Zed's names, so
     /// Zed users' settings work as they are.
     pub lsp: HashMap<String, LspSettings>,
+    /// Per debug adapter an extension's code provides, by name
+    /// (`netcoredbg`): a copy installed by hand. Zed's key, so extensions'
+    /// own messages about it fit.
+    pub dap: HashMap<String, DapSettings>,
     /// Per language: `"language_server"`, a command reading stdin and writing
     /// stdout (`["black", "-q", "-"]`), or `false` to never format.
     pub formatters: HashMap<String, serde_json::Value>,
@@ -189,6 +193,14 @@ pub struct LspSettings {
     pub initialization_options: Option<Value>,
     /// Another program to run for it.
     pub binary: Option<LspBinary>,
+}
+
+#[derive(Deserialize, JsonSchema, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct DapSettings {
+    /// The adapter's program, which the extension's code starts instead of
+    /// one it would download.
+    pub binary: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema, Default, Clone, PartialEq, Debug)]
@@ -594,6 +606,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "languages",
     "language_servers",
     "lsp",
+    "dap",
     "extensions",
     "formatters",
     "terminal_font_family",
@@ -1506,6 +1519,12 @@ pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you
   //   "basedpyright": { "settings": { "basedpyright.analysis": { "typeCheckingMode": "strict" } } },
   //   "rust-analyzer": { "initialization_options": { "check": { "command": "clippy" } } },
   //   "gopls": { "binary": { "path": "/opt/go/bin/gopls" } }
+  // },
+
+  // Per debugger an extension provides (by name): a copy you installed, used
+  // instead of one the extension would download.
+  // "dap": {
+  //   "netcoredbg": { "binary": "/opt/netcoredbg/netcoredbg" }
   // },
 
   // Per extension (by id): settings its code reads, as it documents them.

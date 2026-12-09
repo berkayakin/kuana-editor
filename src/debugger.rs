@@ -4,6 +4,7 @@
 //! also evaluates expressions. The workspace starts sessions, owns the
 //! breakpoints and shows the line the program stopped on.
 
+pub mod extension;
 pub mod launch;
 
 use crate::fs::PathExt as _;
@@ -97,6 +98,8 @@ struct Connection {
 
 pub struct DebugSession {
     pub target: RunTarget,
+    /// The project folder it's in.
+    root: PathBuf,
     status: Status,
     /// The adapter's connection, then child sessions'.
     connections: Vec<Connection>,
@@ -136,8 +139,9 @@ pub struct DebugSession {
 impl EventEmitter<DebugEvent> for DebugSession {}
 
 impl DebugSession {
-    /// Starts debugging `target` (which has a [`DebugSpec`]) with these breakpoints.
-    pub fn new(target: RunTarget, breakpoints: HashMap<PathBuf, Vec<Breakpoint>>, cx: &mut Context<Self>) -> Self {
+    /// Starts debugging `target` (which has a [`DebugSpec`]), in the project
+    /// folder `root`, with these breakpoints.
+    pub fn new(target: RunTarget, root: PathBuf, breakpoints: HashMap<PathBuf, Vec<Breakpoint>>, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| Editor::single_line("Evaluate an expression", cx));
         let watch_input = cx.new(|cx| Editor::single_line("Add a watch", cx));
         let build = launch::Build::default();
@@ -149,6 +153,7 @@ impl DebugSession {
         });
         Self {
             target,
+            root,
             status,
             connections: Vec::new(),
             active: 0,
@@ -198,7 +203,7 @@ impl DebugSession {
 
     /// Build if needed, start the adapter, then handle what it sends.
     async fn run(this: WeakEntity<Self>, cx: &mut AsyncApp) -> Result<(), String> {
-        let (target, build) = this.update(cx, |s, _| (s.target.clone(), s.build.clone())).map_err(|_| String::new())?;
+        let (target, build, root) = this.update(cx, |s, _| (s.target.clone(), s.build.clone(), s.root.clone())).map_err(|_| String::new())?;
         let spec = target.debug.clone().ok_or("This can't be debugged")?;
         let cwd = target.cwd.clone();
 
@@ -226,35 +231,36 @@ impl DebugSession {
 
         // C and C++: the build's commands first, then the program they made.
         if let DebugSpec::Native { build: steps, program: made, .. } = &spec {
-            let (line_tx, mut lines) = futures::channel::mpsc::unbounded::<String>();
-            let (cwd2, steps2, build2) = (cwd.clone(), steps.clone(), build.clone());
-            let built = cx.background_executor().spawn(async move {
-                launch::native_build(&cwd2, &steps2, &build2, move |line| {
-                    let _ = line_tx.unbounded_send(line);
-                })
-            });
-            while let Some(line) = lines.next().await {
-                this.update(cx, |s, cx| s.push_line(Line::Info, &line, cx)).ok();
-            }
-            built.await?;
+            Self::build_in_console(&this, cx, &cwd, steps.clone(), Vec::new(), &build).await?;
             if !made.is_file_on_host() {
                 return Err(format!("The build made no {}", made.display()));
             }
             program = Some(made.clone());
-            this.update(cx, |s, cx| {
-                s.status = Status::Starting;
-                cx.notify();
-            })
-            .ok();
         }
 
-        let (cwd2, spec2) = (cwd.clone(), spec.clone());
-        let adapter = cx.background_executor().spawn(async move { launch::adapter(&spec2, &cwd2) }).await?;
-        let id = adapter.id;
-        let mut launch_args = {
-            let (cwd2, spec2, program2) = (cwd.clone(), spec.clone(), program.clone());
-            cx.background_executor().spawn(async move { launch::launch_arguments(&spec2, &cwd2, program2.as_deref(), id) }).await
+        // An adapter from an extension's code says what to start (after a
+        // build of its own, maybe); Kuana's own adapters are started here.
+        let (adapter, request, mut launch_args) = match extension::plan(&spec, &target.name, &cwd, &root).await {
+            Some(plan) => {
+                let plan = plan?;
+                if let Some(task) = &plan.build {
+                    let step = std::iter::once(task.program.clone()).chain(task.args.iter().cloned()).collect();
+                    Self::build_in_console(&this, cx, &task.cwd, vec![step], task.env.clone(), &build).await?;
+                }
+                let user_path = cx.update(|cx| crate::settings::Settings::get(cx).dap.get(plan.adapter()).and_then(|d| d.binary.clone()));
+                plan.finish(user_path.ok().flatten().as_deref()).await?
+            }
+            None => {
+                let (cwd2, spec2) = (cwd.clone(), spec.clone());
+                let adapter = cx.background_executor().spawn(async move { launch::adapter(&spec2, &cwd2) }).await?;
+                let id = adapter.id;
+                let (cwd2, spec2, program2) = (cwd.clone(), spec.clone(), program.clone());
+                let arguments =
+                    cx.background_executor().spawn(async move { launch::launch_arguments(&spec2, &cwd2, program2.as_deref(), id) }).await;
+                (adapter, launch::request(&spec), arguments)
+            }
         };
+        let id = adapter.id;
         if let (DebugSpec::Attach { pid, .. }, "pwa-node") = (&spec, id) {
             let (pid, cwd2) = (*pid, cwd.clone());
             launch_args["port"] = json!(cx.background_executor().spawn(async move { launch::open_node_inspector(pid, &cwd2) }).await);
@@ -268,7 +274,8 @@ impl DebugSession {
         let started = cx
             .background_executor()
             .spawn(async move {
-                let mut command = crate::dap::command(&adapter.program, &adapter.args, &cwd);
+                let mut command = crate::dap::command(&adapter.program, &adapter.args, adapter.cwd.as_deref().unwrap_or(&cwd));
+                command.envs(adapter.env);
                 match server {
                     Some(address) => DapClient::spawn_tcp(&mut command, address),
                     None => DapClient::spawn_stdio(&mut command),
@@ -288,7 +295,6 @@ impl DebugSession {
         this.update(cx, |s, _| s.capabilities = capabilities).ok();
 
         // The answer can come after configurationDone, so don't wait for it here.
-        let request = launch::request(&spec);
         let launched = client.request(request, launch_args);
         let reporter = this.clone();
         cx.spawn(async move |cx| {
@@ -308,6 +314,39 @@ impl DebugSession {
                 break;
             }
         }
+        Ok(())
+    }
+
+    /// Runs build commands (each a program and its arguments) in `cwd`,
+    /// their output in the console, while the session shows it's building.
+    async fn build_in_console(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        cwd: &std::path::Path,
+        steps: Vec<Vec<String>>,
+        env: Vec<(String, String)>,
+        build: &launch::Build,
+    ) -> Result<(), String> {
+        let set_status = |status: Status, cx: &mut AsyncApp| {
+            this.update(cx, |s, cx| {
+                s.status = status;
+                cx.notify();
+            })
+            .ok();
+        };
+        set_status(Status::Building, cx);
+        let (line_tx, mut lines) = futures::channel::mpsc::unbounded::<String>();
+        let (cwd, build) = (cwd.to_path_buf(), build.clone());
+        let built = cx.background_executor().spawn(async move {
+            launch::native_build(&cwd, &steps, &env, &build, move |line| {
+                let _ = line_tx.unbounded_send(line);
+            })
+        });
+        while let Some(line) = lines.next().await {
+            this.update(cx, |s, cx| s.push_line(Line::Info, &line, cx)).ok();
+        }
+        built.await?;
+        set_status(Status::Starting, cx);
         Ok(())
     }
 

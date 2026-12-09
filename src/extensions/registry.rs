@@ -322,6 +322,8 @@ mod tests {
             problems: Vec::new(),
             installers: Vec::new(),
             adapters: Vec::new(),
+            code_adapters: Vec::new(),
+            locators: Vec::new(),
             ui: None,
         };
         let x = listed("x", "", &[]);

@@ -137,7 +137,8 @@ and Zed use):
   extension's) with the configuration as written; `preLaunchTask` isn't run.
 - **Attach to Process…** (⌥⇧F5 / Ctrl+Alt+F5, or the Run menu) lists your running processes (search
   by name, command line or PID) and debugs the one you pick: Node with js-debug, Python with debugpy,
-  Go with Delve, anything else (Rust, C, C++) with lldb-dap. Stop detaches and leaves it running.
+  Go with Delve, anything else (Rust, C, C++) with lldb-dap, unless an extension brings a debugger:
+  then you pick lldb-dap or that one (a .NET program with C#'s). Stop detaches and leaves it running.
 - **The Debug panel** (bottom area; the bug button among the activity bar's panel toggles brings it back) shows the
   stepping toolbar, the paused thread's frames (click one to see its line and variables), variables
   you can expand, watch expressions, and a console with the program's output that also evaluates
@@ -166,4 +167,6 @@ Nothing is downloaded; the adapters come from your system:
 
 One session runs at a time. Attaching to Python injects debugpy into the process, which macOS can
 block; attaching to Node turns on its inspector (port 9229 unless it was started with `--inspect`).
-An extension can bring another adapter (`[debug_adapters]`, see [Extensions](extensions.md)).
+An extension can bring another adapter (`[debug_adapters]`, see [Extensions](extensions.md)). A
+Zed extension's code may download its own: C#'s brings `netcoredbg`, so Debug on a C# `Main`
+builds the project with `dotnet build` and debugs it.

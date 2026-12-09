@@ -53,14 +53,24 @@ pub enum DebugSpec {
     /// JavaScript and TypeScript, through js-debug: a command (`node`, `npm`,
     /// `npx`…) whose Node processes are all debugged.
     Node { runtime: String, args: Vec<String> },
-    /// A running process; its executable decides the adapter.
-    Attach { pid: u32, program: PathBuf },
+    /// A running process. Its executable decides the adapter, unless the user
+    /// picked one an extension's code provides (`adapter`).
+    Attach {
+        pid: u32,
+        program: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        adapter: Option<String>,
+    },
     /// A configuration as written (`.vscode/launch.json`, `.zed/debug.json`):
     /// the adapter by name, `launch` or `attach`, and its arguments.
     Config { adapter: String, request: String, config: serde_json::Value },
     /// A native program (C, C++): commands that build it, run in order (each
     /// a program and its arguments), then lldb-dap runs `program`.
     Native { build: Vec<Vec<String>>, program: PathBuf, args: Vec<String> },
+    /// An extension language's task (its `tasks.json`: `dotnet run`), which
+    /// an extension's locator turns into a build and a program for `adapter`,
+    /// a debugger an extension's code provides (`debugger::extension`).
+    Task { adapter: String, program: String, args: Vec<String> },
 }
 
 impl DebugSpec {
@@ -281,6 +291,9 @@ fn extension_targets(language: Language, path: &Path, text: &str, tree: &Tree, o
             }
         }
         let plain = |s: &str| expand_vars(s, &vars, str::to_string);
+        // Debugged through an extension's locator, when the language's
+        // debugger comes from extensions' code (the locator decides at start).
+        let debugger = crate::debugger::extension::task_debugger(&def.debuggers);
         for task in def.tasks.iter().filter(|t| t.tags.iter().any(|tag| tags.contains(&tag.as_str()))) {
             // The command is shell text, so values put into it are quoted (a
             // path with spaces, or a symbol that looks like `$(…)`); each
@@ -296,7 +309,11 @@ fn extension_targets(language: Language, path: &Path, text: &str, tree: &Tree, o
                 cwd: task.cwd.as_deref().map(|c| PathBuf::from(plain(c))).unwrap_or_else(|| root.to_path_buf()),
                 row: Some(node.start_position().row),
                 rows: node.start_position().row..node.end_position().row + 1,
-                debug: None,
+                debug: debugger.map(|adapter| DebugSpec::Task {
+                    adapter: adapter.to_string(),
+                    program: plain(&task.command),
+                    args: task.args.iter().map(|a| plain(a)).collect(),
+                }),
                 test,
             });
         }

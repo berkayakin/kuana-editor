@@ -604,7 +604,8 @@ pub fn search_path() -> &'static OsString {
             std::env::split_paths(&shell_path).for_each(&mut add);
         }
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            for sub in [".cargo/bin", "go/bin", ".local/bin", ".bun/bin", ".deno/bin", ".volta/bin"] {
+            // `.dotnet` is where Microsoft's install script puts the SDK, `.dotnet/tools` its global tools.
+            for sub in [".cargo/bin", "go/bin", ".local/bin", ".bun/bin", ".deno/bin", ".volta/bin", ".dotnet", ".dotnet/tools"] {
                 add(home.join(sub));
             }
             // nvm keeps node (and global npm packages) per version; use the newest.

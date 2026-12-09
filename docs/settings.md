@@ -83,6 +83,7 @@ and theme colors.
 | `language_servers` | | per language: `false` turns its server off, `["cmd", "args"]` replaces it |
 | `extensions` | | per extension, by id: settings its code reads (see [Writing view extensions](extension-ui.md#settings)), as the extension documents them |
 | `lsp` | | per server, by id (Kuana's, e.g. `typescript`, or Zed's, e.g. `vtsls`, `basedpyright`): `settings` (what it asks for through `workspace/configuration`; a change is sent to it), `initialization_options` (applied when it restarts) and `binary` (`{ "path", "arguments" }`) |
+| `dap` | | per debugger an extension provides, by name (e.g. `netcoredbg`): `binary`, a copy you installed, used instead of one the extension would download. Your settings only |
 | `terminal_font_family` | the editor's font | any installed font for the terminal, e.g. a Nerd Font for your prompt's icons; Settings → Terminal |
 | `terminal_font_size` | the editor's size − 1 | the terminal's font size; the zoom actions adjust it on top |
 | `terminal_shell` | login shell | the terminal's shell and arguments, e.g. `["/opt/homebrew/bin/fish", "--login"]` |

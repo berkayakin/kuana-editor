@@ -111,6 +111,15 @@ impl Workspace {
             self.toast(ToastKind::Info, "This can't be debugged", Some("Rust, Go, Python and JavaScript tests and programs can be".into()), cx);
             return;
         }
+        // A process Kuana can't tell the language of: native code, or one an
+        // extension's debugger knows (a .NET program); the user knows which.
+        if let Some(DebugSpec::Attach { program, adapter: None, .. }) = &target.debug
+            && launch::attach_adapter(program).is_none()
+            && !crate::debugger::extension::adapters().is_empty()
+        {
+            self.choose_attach_debugger(target, window, cx);
+            return;
+        }
         // What's debugged is what's on screen.
         self.save_tabs(cx);
         if let Some((old, _)) = self.debug.take() {
@@ -118,7 +127,9 @@ impl Workspace {
         }
         self.clear_debug_location(cx);
         let breakpoints = self.all_breakpoints(cx);
-        let session = cx.new(|cx| DebugSession::new(target.clone(), breakpoints, cx));
+        let root = self.folders.as_ref().and_then(|p| p.folder_of(&target.cwd)).map(Path::to_path_buf);
+        let root = root.or_else(|| self.primary_dir()).unwrap_or_else(|| target.cwd.clone());
+        let session = cx.new(|cx| DebugSession::new(target.clone(), root, breakpoints, cx));
         let subscription = cx.subscribe_in(&session, window, |ws, _, event: &DebugEvent, window, cx| ws.on_debug_event(event, window, cx));
         self.debug = Some((session, subscription));
         self.debug_active = true;
@@ -438,7 +449,7 @@ impl Workspace {
                     cwd: cwd.clone(),
                     row: None,
                     rows: 0..0,
-                    debug: Some(DebugSpec::Attach { pid: p.pid, program: p.program }),
+                    debug: Some(DebugSpec::Attach { pid: p.pid, program: p.program, adapter: None }),
                     test: None,
                 })
                 .collect();
@@ -452,6 +463,41 @@ impl Workspace {
             .ok();
         });
         task.detach();
+    }
+
+    /// Asks which debugger attaches to `target`'s process: lldb-dap (native
+    /// code) or one an extension's code provides.
+    fn choose_attach_debugger(&mut self, target: RunTarget, window: &mut Window, cx: &mut Context<Self>) {
+        const NATIVE: &str = "";
+        let mut choices = vec![crate::picker::Choice { id: NATIVE.into(), label: "lldb-dap".into(), detail: Some("Native code".into()), icon: Some(Icon::Bug.path().into()), file: None }];
+        choices.extend(crate::debugger::extension::adapters().into_iter().map(|(id, extension)| crate::picker::Choice {
+            id: id.into(),
+            label: id.into(),
+            detail: Some(format!("{extension} extension").into()),
+            icon: Some(Icon::Bug.path().into()),
+            file: None,
+        }));
+        let picker = cx.new(|cx| {
+            let mut picker = Picker::new(PickerMode::Choices, None, Arc::new(Vec::new()), Vec::new(), Arc::new(Vec::new()), window, cx);
+            picker.set_choices(format!("Debug {} with", target.name).into(), "Filter debuggers", choices, cx);
+            picker.set_title_icon(Icon::Bug, cx);
+            picker
+        });
+        let subscription = cx.subscribe_in(&picker, window, move |ws, _, event: &PickerEvent, window, cx| match event {
+            PickerEvent::Chosen(id) => {
+                let mut target = target.clone();
+                if let Some(DebugSpec::Attach { adapter, .. }) = &mut target.debug {
+                    // lldb-dap is chosen by naming it, so this isn't asked again.
+                    *adapter = Some(if id == NATIVE { "lldb-dap".into() } else { id.clone() });
+                }
+                ws.close_modal(window, cx);
+                ws.debug_target(target, window, cx);
+            }
+            PickerEvent::Dismissed => ws.close_modal(window, cx),
+            _ => {}
+        });
+        self.modals.open(Modal::Picker(picker), subscription);
+        cx.notify();
     }
 
     /// Run… and Debug…'s list: settings' configurations, the project's, the

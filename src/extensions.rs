@@ -145,11 +145,17 @@ pub struct ExtensionInfo {
     pub problems: Vec<String>,
     /// How to install its servers, where it says.
     installers: Vec<&'static crate::lsp::install::Installer>,
-    /// Debug adapters it declares (`[debug_adapters.<id>]`).
+    /// Debug adapters it declares (`[debug_adapters.<id>]`) with a command.
     adapters: Vec<&'static crate::debugger::launch::ExtensionAdapter>,
+    /// Debug adapters and locators its code provides (`debugger::extension`).
+    code_adapters: Vec<CodeEntry>,
+    locators: Vec<CodeEntry>,
     /// Views, commands, menus and panels it adds (`[kuana]`, see `contrib`).
     pub ui: Option<std::sync::Arc<contrib::Contributions>>,
 }
+
+/// An adapter or locator an extension's code provides: its name, the code.
+type CodeEntry = (&'static str, &'static dyn crate::debugger::extension::Code);
 
 /// A language an extension adds.
 pub struct LanguageDef {
@@ -182,6 +188,9 @@ pub struct LanguageDef {
     /// A debugger can stop in it (breakpoints go in its files): its config
     /// names `debuggers` (Zed's key), or its extension declares an adapter.
     pub debuggable: bool,
+    /// Its `debuggers`, by name: the first one an extension's code provides
+    /// debugs its tasks (`debugger::extension::task_debugger`).
+    pub debuggers: Vec<&'static str>,
     /// Set once the grammar's library is loaded (None: it failed to).
     loaded: OnceLock<Option<Loaded>>,
 }
@@ -594,6 +603,10 @@ fn load() -> Vec<(String, Grammar)> {
     registry.servers = servers;
     crate::lsp::install::set_extension_installers(extensions.iter().flat_map(|e| e.installers.iter().copied()).collect());
     crate::debugger::launch::set_extension_adapters(extensions.iter().flat_map(|e| e.adapters.iter().copied()).collect());
+    crate::debugger::extension::set(
+        extensions.iter().flat_map(|e| e.code_adapters.iter().copied()).collect(),
+        extensions.iter().flat_map(|e| e.locators.iter().copied()).collect(),
+    );
     registry.extensions = extensions;
     jobs
 }
@@ -675,6 +688,8 @@ fn read_extension(dir: &Path) -> Read {
         problems: Vec::new(),
         installers: Vec::new(),
         adapters: Vec::new(),
+        code_adapters: Vec::new(),
+        locators: Vec::new(),
         ui: None,
     };
     let manifest = match read_toml(&dir.join("extension.toml")) {
@@ -719,15 +734,25 @@ fn read_extension(dir: &Path) -> Read {
         grammars.insert(name.clone(), grammar);
     }
 
-    // Debug adapters: Zed extensions start theirs in code; here it's the
+    // The extension's own code (`wasm`), when Kuana runs it: it starts the
+    // extension's language servers and debuggers.
+    let code: Option<&'static wasm::WasmExtension> =
+        wasm::supported(&manifest, dir).then(|| &*Box::leak(Box::new(wasm::WasmExtension { id: info.id.clone(), dir: dir.to_path_buf() })));
+
+    // Debug adapters: Zed extensions start theirs in code (and their
+    // locators turn tasks into programs to launch); without code, it's the
     // `command` (with `{port}` in `args` when `tcp`).
-    // An extension with code starts its adapters there, which Kuana doesn't
-    // run yet: nothing for its user to fix, so not a problem.
-    let has_code = wasm::supported(&manifest, dir);
+    let debugger: Option<&'static dyn crate::debugger::extension::Code> =
+        code.map(|extension| &*Box::leak(Box::new(wasm::WasmDebugger { extension, name: info.name.clone() })) as _);
+    if let Some(debugger) = debugger {
+        let locators = manifest.get("debug_locators").and_then(Value::as_table).into_iter().flatten();
+        info.locators = locators.map(|(id, _)| (leak(id.clone()), debugger)).collect();
+    }
     for (id, adapter) in manifest.get("debug_adapters").and_then(Value::as_table).into_iter().flatten() {
         let Some(command) = adapter.get("command").and_then(Value::as_str) else {
-            if !has_code {
-                info.problems.push(format!("debug adapter {id}: it needs a command"));
+            match debugger {
+                Some(debugger) => info.code_adapters.push((leak(id.clone()), debugger)),
+                None => info.problems.push(format!("debug adapter {id}: it needs a command")),
             }
             continue;
         };
@@ -744,8 +769,6 @@ fn read_extension(dir: &Path) -> Read {
     // them all as candidates, so the first that's installed runs. An
     // extension whose code Kuana runs (`wasm`) starts them itself instead;
     // the candidates are the guess when it can't.
-    let code: Option<&'static wasm::WasmExtension> =
-        wasm::supported(&manifest, dir).then(|| &*Box::leak(Box::new(wasm::WasmExtension { id: info.id.clone(), dir: dir.to_path_buf() })));
     type Candidate = (&'static str, &'static [&'static str]);
     type Json = Option<&'static serde_json::Value>;
     // (server ids, candidates, install hint, root markers, initialization options, settings)
@@ -824,7 +847,7 @@ fn read_extension(dir: &Path) -> Read {
         match read_language(&language_dir, &grammars, &info.id) {
             Ok(mut def) => {
                 // An extension's debug adapter is for its languages.
-                def.debuggable |= !info.adapters.is_empty();
+                def.debuggable |= !info.adapters.is_empty() || !info.code_adapters.is_empty();
                 info.languages.push(def.name.to_string());
                 languages.push(def);
             }
@@ -880,6 +903,7 @@ fn read_language(dir: &Path, grammars: &HashMap<String, Grammar>, extension: &st
         grammar,
         builtin: builtin.map(|def| def.language),
         debuggable: !strings(config.get("debuggers")).is_empty(),
+        debuggers: strings(config.get("debuggers")).into_iter().map(leak).collect(),
         loaded: OnceLock::new(),
     })
 }
