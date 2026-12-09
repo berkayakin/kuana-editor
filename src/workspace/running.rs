@@ -174,7 +174,12 @@ impl Workspace {
         let play = crate::ui::chrome_theme(Theme::get(cx)).success.into();
         let (entries, actions) = run_menu(&menu, play);
         let (position, corner, left) = match anchor {
-            RunMenuAnchor::Below(b) => (b.bottom_left() + point(px(0.), px(4.)), gpui::Corner::TopLeft, false),
+            // The submenu opens on the left when the menu and it wouldn't fit
+            // beside each other on the right (a narrow window).
+            RunMenuAnchor::Below(b) => {
+                let left = b.left() + px(SUBMENU_ROOM) > self.viewport.width;
+                (b.bottom_left() + point(px(0.), px(4.)), gpui::Corner::TopLeft, left)
+            }
             RunMenuAnchor::Beside(b, false) => (b.top_right() + point(px(6.), px(0.)), gpui::Corner::TopLeft, false),
             RunMenuAnchor::Beside(b, true) => (b.origin - point(px(6.), px(0.)), gpui::Corner::TopRight, true),
         };
@@ -978,6 +983,9 @@ impl Workspace {
         }
     }
 }
+
+/// About the dropdown and its submenu side by side (each about 220pt wide).
+const SUBMENU_ROOM: f32 = 460.;
 
 /// Where the run widget's dropdown opens: under the title bar's
 /// configuration button, or beside the activity bar's Run (true: the bar is

@@ -307,6 +307,10 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport = window.viewport_size();
         self.activity_width = activity_bar::BarSize::shown_width(cx);
+        // Set again below if Run (or the configuration button) is drawn this
+        // frame: hidden in More or Zen mode, the dropdown mustn't open where
+        // it was.
+        self.run_button_bounds.set(None);
         // The Problems panel lists the active file's diagnostics.
         if self.shows(BottomPanel::Problems) {
             let active = self.active_editor(cx);
