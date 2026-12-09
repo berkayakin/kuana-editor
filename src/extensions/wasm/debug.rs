@@ -113,7 +113,8 @@ fn binary_of(binary: DebugAdapterBinary, work: &Path) -> Result<Binary, String> 
         program: super::program_path(work, &command),
         args: binary.arguments,
         env: binary.envs,
-        cwd: binary.cwd.map(PathBuf::from),
+        // Like its program, a relative folder is in its work folder.
+        cwd: binary.cwd.map(|cwd| work.join(cwd)),
         port,
         request,
         arguments,
@@ -188,7 +189,7 @@ mod tests {
             command: Some("netcoredbg-3.2/netcoredbg/netcoredbg".into()),
             arguments: vec!["--interpreter=vscode".into()],
             envs: vec![("A".into(), "1".into())],
-            cwd: None,
+            cwd: Some("netcoredbg-3.2".into()),
             connection: None,
             request_args: StartDebuggingRequestArguments {
                 configuration: r#"{"request":"launch","program":"/p/App.dll"}"#.into(),
@@ -197,6 +198,7 @@ mod tests {
         };
         let binary = binary_of(binary, work).unwrap();
         assert_eq!(binary.program, work.join("netcoredbg-3.2/netcoredbg/netcoredbg"));
+        assert_eq!(binary.cwd, Some(work.join("netcoredbg-3.2")));
         assert_eq!((binary.request, binary.port, binary.arguments["program"].as_str()), ("launch", None, Some("/p/App.dll")));
 
         // A port on this computer is fine; another computer isn't.

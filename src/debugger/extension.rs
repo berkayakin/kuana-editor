@@ -154,12 +154,12 @@ pub async fn plan(spec: &DebugSpec, label: &str, cwd: &Path, root: &Path) -> Opt
             (name, code, request.as_str())
         }
         DebugSpec::Task { adapter: name, .. } => {
-            let Some((name, code)) = adapter(name) else { return Some(Err(format!("No extension provides the {name} debugger anymore"))) };
+            let Some((name, code)) = adapter(name) else { return Some(Err(gone(name))) };
             (name, code, "launch")
         }
-        // lldb-dap, when the user chose native code.
-        DebugSpec::Attach { adapter: Some(name), .. } => {
-            let (name, code) = adapter(name)?;
+        // lldb-dap is the user's choice of native code: Kuana starts it.
+        DebugSpec::Attach { adapter: Some(name), .. } if name != "lldb-dap" => {
+            let Some((name, code)) = adapter(name) else { return Some(Err(gone(name))) };
             (name, code, "attach")
         }
         _ => return None,
@@ -187,6 +187,11 @@ pub async fn plan(spec: &DebugSpec, label: &str, cwd: &Path, root: &Path) -> Opt
         _ => unreachable!("matched above"),
     };
     Some(then.map(|(build, then)| Plan { adapter: name, code, label: label.to_string(), root: root.to_path_buf(), build, then }))
+}
+
+/// Why a target naming `adapter` can't start: its extension went.
+fn gone(adapter: &str) -> String {
+    format!("No extension provides the {adapter} debugger anymore")
 }
 
 /// The first locator that takes `task` (its own extension's first), then
@@ -344,9 +349,16 @@ mod tests {
         let (_, request, arguments) = block_on(block_on(plan(&attach, "dotnet (42)", root, root)).unwrap().unwrap().finish(None)).unwrap();
         assert_eq!((request, arguments), ("attach", json!({ "request": "attach", "processId": 42 })));
 
-        // Adapters Kuana starts itself aren't planned here.
+        // Adapters Kuana starts itself aren't planned here, native code included.
         let other = DebugSpec::Config { adapter: "lldb-dap".into(), request: "launch".into(), config: json!({}) };
         assert!(block_on(plan(&other, "x", root, root)).is_none());
+        let native = DebugSpec::Attach { pid: 42, program: "/p/app".into(), adapter: Some("lldb-dap".into()) };
+        assert!(block_on(plan(&native, "app (42)", root, root)).is_none());
+
+        // A debugger whose extension went says so rather than attaching with another.
+        let gone = DebugSpec::Attach { pid: 42, program: "/usr/bin/dotnet".into(), adapter: Some("vsdbg".into()) };
+        let refused = block_on(plan(&gone, "dotnet (42)", root, root)).unwrap();
+        assert_eq!(refused.err().as_deref(), Some("No extension provides the vsdbg debugger anymore"));
 
         set(Vec::new(), Vec::new());
         assert_eq!(task_debugger(&["netcoredbg"]), None);
