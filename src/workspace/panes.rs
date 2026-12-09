@@ -223,7 +223,7 @@ impl Workspace {
         add(MenuEntry::text("Close Tabs to the Right"), tab(TabAction::CloseToTheRight));
         add(MenuEntry::Separator, None);
         if preview {
-            add(MenuEntry::item("Keep Tab Open", Icon::Check), tab(TabAction::KeepOpen));
+            add(MenuEntry::text("Keep Tab Open"), tab(TabAction::KeepOpen));
         }
         add(MenuEntry::item(if pinned { "Unpin Tab" } else { "Pin Tab" }, Icon::Pin), tab(TabAction::TogglePin));
         add(MenuEntry::Separator, None);
