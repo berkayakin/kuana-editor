@@ -41,7 +41,9 @@ pub struct RunTarget {
 
 /// What the Run and Debug buttons run: the active file, or a configuration
 /// chosen in the run widget's dropdown. The project's session keeps it.
+/// (One per window, so a boxed configuration would save nothing.)
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
 pub enum RunSelection {
     #[default]
     CurrentFile,
