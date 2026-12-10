@@ -14,6 +14,8 @@ const BUTTON: f32 = 32.;
 const SEPARATOR: f32 = 13.;
 /// The row's free space kept for moving the window, at the least.
 const DRAG_ROOM: f32 = 80.;
+/// The most the run widget's configuration button takes.
+const CONFIG_ROOM: f32 = 220.;
 
 impl Workspace {
     /// Whether the window has the title bar row: the tools are in it, and
@@ -64,8 +66,12 @@ impl Workspace {
     fn render_title_tools(&self, room: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = crate::ui::chrome_theme(Theme::get(cx));
         let tools = self.activity_tools(cx);
-        // The groups' separators, about as many as show.
-        let shown = fit_tools(&tools, room - 2. * SEPARATOR, BUTTON);
+        // The groups' separators, about as many as show; the configuration's
+        // button before Run as long as Run fits beside it.
+        let room = room - 2. * SEPARATOR;
+        let with_config = fit_tools(&tools, room - CONFIG_ROOM, BUTTON);
+        let config = with_config.iter().any(|&ix| tools[ix].id == "run");
+        let shown = if config { with_config } else { fit_tools(&tools, room, BUTTON) };
         let hidden: Vec<usize> = (0..tools.len()).filter(|ix| !shown.contains(ix)).collect();
         let mut row: Vec<AnyElement> = Vec::new();
         let mut last_group = None;
@@ -75,7 +81,17 @@ impl Workspace {
                 row.push(separator(&theme));
             }
             last_group = Some(tool.group);
-            row.push(self.title_tool_button(tool, &theme, cx));
+            if tool.id == "run" && config {
+                row.push(self.render_run_config(&theme, cx));
+            }
+            let button = self.title_tool_button(tool, &theme, cx);
+            // Without its button, the dropdown opens under Run.
+            if tool.id == "run" && !config {
+                let bounds = self.run_button_bounds.clone();
+                row.push(div().relative().child(button).child(record_bounds(bounds, true)).into_any_element());
+            } else {
+                row.push(button);
+            }
         }
         if !hidden.is_empty() {
             let entries = more_entries(&tools, &hidden);
@@ -98,6 +114,49 @@ impl Workspace {
             .children(row)
     }
 
+    /// The run widget's configuration button, before Run: what Run and
+    /// Debug run (Current File and the file's name, or the configuration's)
+    /// and a ▾; clicking it opens the dropdown under it.
+    fn render_run_config(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (icon, name, file) = match &self.run_selection {
+            RunSelection::CurrentFile => (Icon::FileCode, "Current File".to_string(), self.current_file_name(cx)),
+            RunSelection::Config(target) => {
+                // `Run 'app.py'` shows as `app.py`; other names as they are.
+                let name = match target.name.strip_prefix("Run ") {
+                    Some(file) => file.trim_matches('\'').to_string(),
+                    None => target.name.clone(),
+                };
+                (super::running::run_icon(target), name, None)
+            }
+        };
+        let bounds = self.run_button_bounds.clone();
+        div()
+            .id("run-config")
+            .relative()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.))
+            .h(px(26.))
+            .max_w(px(CONFIG_ROOM - 4.))
+            .mr(px(2.))
+            .pl(px(8.))
+            .pr(px(6.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .text_size(px(12.5))
+            .text_color(theme.text)
+            .hover_fill(theme.hover, theme.active)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|ws, _, window, cx| ws.show_run_menu_at_button(window, cx)))
+            .child(crate::ui::icon_el(icon, px(13.), theme.text_muted.into()))
+            .child(div().whitespace_nowrap().child(ellipsize(&name, 24)))
+            .when_some(file, |el, file| el.child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_color(theme.text_dim).child(format!("· {}", ellipsize(&file, 18)))))
+            .child(crate::ui::icon_el(Icon::ChevronDown, px(12.), theme.text_dim.into()))
+            .child(record_bounds(bounds, true))
+            .into_any_element()
+    }
+
     fn title_tool_button(&self, tool: &Tool, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (color, hover): (Hsla, Option<Hsla>) = match tool.tint {
             _ if tool.on => (theme.accent.into(), None),
@@ -109,6 +168,12 @@ impl Workspace {
         let el = self.bar_button(tool.id, tool.icon, color, hover, cx, move |ws, _, window, cx| run(ws, window, cx));
         with_tool_tooltip(el, tool, cx).into_any_element()
     }
+}
+
+/// Keeps where the element it fills was drawn, for the run widget's
+/// dropdown (`title`: it opens under it, else beside it).
+pub(super) fn record_bounds(bounds: std::rc::Rc<std::cell::Cell<Option<(Bounds<Pixels>, bool)>>>, title: bool) -> impl IntoElement {
+    gpui::canvas(move |b, _, _| bounds.set(Some((b, title))), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
 /// The hairline between two groups of tools.

@@ -29,6 +29,9 @@ pub enum MenuEntry {
         detail: Option<SharedString>,
         /// A check at the row's end: a setting that's on.
         checked: bool,
+        /// Buttons at the row's end, shown while it's selected (the run
+        /// widget's ▶ and 🐞): each emits [`ContextMenuEvent::ChoseButton`].
+        buttons: Vec<(Icon, Option<Hsla>)>,
     },
     /// A row that opens the `len` entries after it beside it. Use
     /// [`MenuBuilder::submenu`], which keeps `len` right.
@@ -39,17 +42,33 @@ pub enum MenuEntry {
 
 impl MenuEntry {
     pub fn item(label: impl Into<SharedString>, icon: Icon) -> Self {
-        MenuEntry::Item { label: label.into(), icon: Some(icon), shortcut: None, danger: false, detail: None, checked: false }
+        MenuEntry::Item { label: label.into(), icon: Some(icon), shortcut: None, danger: false, detail: None, checked: false, buttons: Vec::new() }
     }
 
     /// An item without an icon (its column stays reserved for alignment).
     pub fn text(label: impl Into<SharedString>) -> Self {
-        MenuEntry::Item { label: label.into(), icon: None, shortcut: None, danger: false, detail: None, checked: false }
+        MenuEntry::Item { label: label.into(), icon: None, shortcut: None, danger: false, detail: None, checked: false, buttons: Vec::new() }
     }
 
     pub fn shortcut(mut self, keys: Option<String>) -> Self {
         if let MenuEntry::Item { shortcut, .. } = &mut self {
             *shortcut = keys.map(Into::into);
+        }
+        self
+    }
+
+    /// Dim text at the row's end, where a shortcut goes (a file's name).
+    pub fn hint(mut self, text: Option<impl Into<SharedString>>) -> Self {
+        if let MenuEntry::Item { shortcut, .. } = &mut self {
+            *shortcut = text.map(Into::into);
+        }
+        self
+    }
+
+    /// A button at the row's end, in `tint` (else muted).
+    pub fn button(mut self, icon: Icon, tint: Option<Hsla>) -> Self {
+        if let MenuEntry::Item { buttons, .. } = &mut self {
+            buttons.push((icon, tint));
         }
         self
     }
@@ -96,6 +115,11 @@ impl<A> Default for MenuBuilder<A> {
 }
 
 impl<A> MenuBuilder<A> {
+    /// How many entries it has so far.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     pub fn add(&mut self, entry: MenuEntry, action: Option<A>) {
         self.entries.push(entry);
         self.actions.push(action);
@@ -251,6 +275,8 @@ fn step_from(rows: &[usize], selected: Option<usize>, forward: bool) -> Option<u
 pub enum ContextMenuEvent {
     /// Index into the entries passed to [`ContextMenu::new`].
     Chose(usize),
+    /// An item's button: the item's index, and which of its buttons.
+    ChoseButton(usize, usize),
     Dismissed,
     /// ← (false) or → (true): a menu bar's menu opens its neighbor.
     Neighbor(bool),
@@ -270,6 +296,8 @@ pub struct ContextMenu {
     /// Where things were last drawn, to put the submenu beside its row: the
     /// menu, the submenus' rows, and the open submenu's size.
     drawn: Rc<Drawn>,
+    /// The open submenu's scroll, when it's taller than the window.
+    submenu_scroll: gpui::ScrollHandle,
     focus_handle: FocusHandle,
 }
 
@@ -371,7 +399,7 @@ impl ContextMenu {
             menus.0.retain(|menu| menu.upgrade().is_some());
             menus.0.push(me);
         });
-        Self { entries, selected: None, open: None, pending: None, pointer: None, drawn: Rc::default(), focus_handle }
+        Self { entries, selected: None, open: None, pending: None, pointer: None, drawn: Rc::default(), submenu_scroll: gpui::ScrollHandle::new(), focus_handle }
     }
 
     /// The pointer on a top-level row: selects it, opening its submenu (or
@@ -410,6 +438,9 @@ impl ContextMenu {
         self.pending = None;
         let open = self.is_submenu(ix).then_some(ix);
         if self.selected != Some(ix) || self.open != open {
+            if self.open != open {
+                self.submenu_scroll.set_offset(point(px(0.), px(0.)));
+            }
             self.selected = Some(ix);
             self.open = open;
             cx.notify();
@@ -429,12 +460,19 @@ impl ContextMenu {
         }
         self.pending = None;
         self.selected = Some(next);
+        // A long submenu scrolls to keep the row in view.
+        if let Some(parent) = parent_of(&self.entries, next) {
+            self.submenu_scroll.scroll_to_item(next - parent - 1);
+        }
         cx.notify();
     }
 
     /// Opens the submenu at `ix`, its first row selected.
     fn enter_submenu(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.pending = None;
+        if self.open != Some(ix) {
+            self.submenu_scroll.set_offset(point(px(0.), px(0.)));
+        }
         self.open = Some(ix);
         self.selected = children(&self.entries, ix).find(|&i| self.entries[i].is_selectable()).or(Some(ix));
         cx.notify();
@@ -519,10 +557,29 @@ impl ContextMenu {
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(
                     Self::panel(theme)
+                        // A long list (every configuration) scrolls.
+                        .max_h(window.viewport_size().height - px(2. * WINDOW_MARGIN))
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .children(rows)
+                        .child(
+                            div()
+                                .relative()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .id("submenu")
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.submenu_scroll)
+                                        .children(rows),
+                                )
+                                .child(crate::ui::scrollbar("submenu-scrollbar", &self.submenu_scroll, cx)),
+                        )
                         .child(
                             canvas(move |bounds, _, _| drawn.submenu.set(Some(bounds)), |_, _, _, _| {})
                                 .absolute()
@@ -582,8 +639,35 @@ impl ContextMenu {
                     .child(canvas(move |bounds, _, _| drawn.set_row(ix, bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full());
                 div().flex().flex_col().child(row).into_any_element()
             }
-            MenuEntry::Item { label, icon, shortcut, danger, detail, checked } => {
+            MenuEntry::Item { label, icon, shortcut, danger, detail, checked, buttons } => {
                 let selected = self.selected == Some(ix);
+                // On the selected row only; their room is kept on every row
+                // so rows don't shift under the pointer.
+                let shown_buttons: Vec<AnyElement> = if selected {
+                    buttons
+                        .iter()
+                        .enumerate()
+                        .map(|(b, (icon, tint))| {
+                            div()
+                                .id(("menu-button", ix * 8 + b))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(18.))
+                                .rounded(px(4.))
+                                .hover_bg(theme.hover)
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(ContextMenuEvent::ChoseButton(ix, b));
+                                }))
+                                .child(icon_el(*icon, px(12.), tint.unwrap_or_else(|| theme.text_muted.into())))
+                                .into_any_element()
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let in_submenu = parent_of(&self.entries, ix).is_some();
                 let color: Hsla = if *danger { theme.error.into() } else { theme.text.into() };
                 div()
@@ -625,7 +709,10 @@ impl ContextMenu {
                             .when_some(shortcut.clone(), |el, keys| {
                                 el.child(div().pl_4().text_size(px(12.)).text_color(theme.text_dim).child(keys))
                             })
-                            .when(*checked, |el| el.child(div().pl_2().child(icon_el(Icon::Check, px(13.), theme.text_muted.into())))),
+                            .when(*checked, |el| el.child(div().pl_2().child(icon_el(Icon::Check, px(13.), theme.text_muted.into()))))
+                            .when(!buttons.is_empty(), |el| {
+                                el.child(div().flex().flex_shrink_0().gap(px(2.)).pl_2().w(px(8. + 20. * buttons.len() as f32)).justify_end().children(shown_buttons))
+                            }),
                     )
                     .into_any_element()
             }

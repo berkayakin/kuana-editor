@@ -342,6 +342,7 @@ impl Workspace {
                 .when(open.app_menu.is_none(), |el| {
                     el.child(gpui::deferred(
                         gpui::anchored()
+                            .anchor(open.corner)
                             .position(open.position)
                             .snap_to_window_with_margin(px(8.))
                             .child(

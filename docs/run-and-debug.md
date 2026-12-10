@@ -50,11 +50,20 @@ Other languages' extensions add their own ▶ (their `runnables.scm` and `tasks.
 project's commands (cargo run/test/build and binaries, `package.json` scripts with its package
 manager, go, Makefile targets, pytest, `cmake --build build` in a CMake project; `oxie run`/`test`/`build`/`fmt` in an Oxie project; `lyth run`/`test`/`build`/`vet`
 in a Go module with `.lyth` files) and the
-current file's tests. **Run** (⌃R / Shift+F10)
-repeats the last one (run or debugged), **Stop** (⌘F2 / Ctrl+F2) interrupts it. The activity bar at the
-window's side has the same above the bottom panels' toggles: Run, Debug and, while something runs, Stop,
-for the last configuration (its name is in their tooltips; the project keeps it for next time).
-Right-click Run or Debug to pick another configuration.
+current file's tests. **Rerun Last** (Find Action) repeats the last one (run or debugged),
+**Stop** (⌘F2 / Ctrl+F2) interrupts it.
+
+The activity bar at the window's side has Run, Debug and, while something runs, Stop above the
+bottom panels' toggles. Run (⌃R / Shift+F10) and Debug (⌃D / Shift+F9) run the **selected configuration**, by default **Current
+File**: the file you're in, as a whole (its program, all of a test file's tests, or the script
+itself). To pick another, open the dropdown with the ▾ in Run's corner, a right-click on Run or
+Debug, or **Choose Run Configuration…** in Find Action. It lists Current File, the five most
+recent runs and **All Configurations** (everything Run… offers); click a row to select it, or its
+▶ / 🐞 to run or debug it once. **Edit Configurations…** opens the project's settings, where
+`run_configurations` live. The project keeps the selection and the recent runs for next time.
+With the tools in the title bar (`"tools_location": "title_bar"`), a button before Run shows the
+selection and opens the same dropdown. When Current File has nothing to run (a library module, a
+README), Run opens the dropdown instead.
 
 Each run gets a terminal tab named after it, which stays open with the exit code when it ends and
 shows ▶ while running, ✓ on success and ✕ on failure. Running the same thing again reuses its tab.

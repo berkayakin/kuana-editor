@@ -30,7 +30,7 @@ use crate::{
         Save, SaveAs, SearchEverywhere, SelectTheme, ShowCommit, ShowFileHistory, ToggleCommit, ToggleGitLog, ToggleProblems,
         DebugConfiguration, Resume, PauseProgram, StepOver, StepInto, StepOut, ToggleDebugPanel, AttachToProcess, AddConditionalBreakpoint,
         AddLogpoint, OpenExtensions, ReloadExtensions, ProjectTrust, UndoFileChange, RedoFileChange, OpenProjectSettings,
-        ToggleResults, NextResult, PreviousResult, RerunFailedTests, ShowLocalHistory,
+        ToggleResults, NextResult, PreviousResult, RerunFailedTests, ShowLocalHistory, RunSelected, DebugSelected, ChooseRunConfiguration,
         ToggleAutoSave, ToggleSidebar, ToggleSidebarPosition, ToggleSecondSidebar, ToggleClassicLayout, ToggleToolsInTitleBar, ToggleCompactActivityBar, ToggleZenMode, AddToClaudeContext, ImportSettings, CheckForUpdates, WelcomeSetup, GoToSymbol, SplitTerminal, RenameTerminal, SelectOpenedFile, InstallShellCommand,
         ToggleDatabase, NewDatabaseConnection, ToggleDatabaseResults, ToggleAgents, NewAgentSession, AskAgent, FixWithAgent, ExplainWithAgent, InlineAssist, WriteCommitMessage, RunSqlStatement, RunSqlScript, NewSqlScript,
         ToggleBookmark, ToggleBookmarkWithMnemonic, EditBookmarkDescription, ShowBookmarks, NextBookmark, PreviousBookmark, GoToBookmark, ShowTodo, ShowTestExplorer,
@@ -367,8 +367,10 @@ fn jetbrains(mac: bool) -> Vec<KeyBinding> {
             // The Windows-style Ctrl variants also work on macOS.
             KeyBinding::new("ctrl-f", Find, None),
             KeyBinding::new("ctrl-shift-f", FindInFiles, None),
-            // ⌃R runs, ⌃⌥R picks what to run, ⌃⇧R runs at the caret.
-            KeyBinding::new("ctrl-r", Rerun, None),
+            // ⌃R / ⌃D run / debug the selected configuration, ⌃⌥R picks
+            // what to run, ⌃⇧R runs at the caret.
+            KeyBinding::new("ctrl-r", RunSelected, None),
+            KeyBinding::new("ctrl-d", DebugSelected, None),
             KeyBinding::new("ctrl-alt-r", RunConfiguration, None),
             KeyBinding::new("ctrl-shift-r", RunAtCaret, e),
             KeyBinding::new("cmd-f2", StopRun, None),
@@ -417,7 +419,9 @@ fn jetbrains(mac: bool) -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-g", GoToLine, None),
             KeyBinding::new("ctrl-alt-s", OpenSettings, None),
             KeyBinding::new("ctrl-q", QuickDocumentation, e),
-            KeyBinding::new("shift-f10", Rerun, None),
+            // Run / Debug the selected configuration.
+            KeyBinding::new("shift-f10", RunSelected, None),
+            KeyBinding::new("shift-f9", DebugSelected, None),
             KeyBinding::new("alt-shift-f10", RunConfiguration, None),
             KeyBinding::new("ctrl-shift-f10", RunAtCaret, e),
             KeyBinding::new("ctrl-f2", StopRun, None),
@@ -914,7 +918,10 @@ pub fn action_entries() -> Vec<ActionEntry> {
         a("Show Edit Prediction", ShowEditPrediction),
         a("Terminal", ToggleTerminal),
         a("Run…", RunConfiguration),
-        a("Run", Rerun),
+        a("Rerun Last", Rerun),
+        a("Run Selected Configuration", RunSelected),
+        a("Debug Selected Configuration", DebugSelected),
+        a("Choose Run Configuration…", ChooseRunConfiguration),
         a("Run Context Configuration", RunAtCaret),
         a("Stop", StopRun),
         a("Split Right", SplitRight),
@@ -1586,6 +1593,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn jetbrains_run_and_debug_keys_run_the_selected_configuration() {
+        // As in JetBrains IDEs; the other keymaps' Run keys mean "rerun the last task".
+        for (mac, run, debug) in [(true, "ctrl-r", "ctrl-d"), (false, "shift-f10", "shift-f9")] {
+            let bindings = layers(BaseKeymap::JetBrains, mac);
+            let action = |keys: &str| bindings.iter().rev().find(|b| binding_keys(b) == keys).map(|b| b.action().name());
+            assert_eq!(action(run), Some(RunSelected.name()), "mac: {mac}");
+            assert_eq!(action(debug), Some(DebugSelected.name()), "mac: {mac}");
+        }
+        assert!(layers(BaseKeymap::VSCode, false).iter().any(|b| b.action().partial_eq(&Rerun)));
     }
 
     #[test]

@@ -327,7 +327,8 @@ impl Workspace {
             let tool = &tools[ix];
             let run = tool.run;
             let el = self.activity_button(tool.id, tool.icon, tool.on, tool.tint, cx, move |ws, _, window, cx| run(ws, window, cx));
-            with_tool_tooltip(el, tool, cx).into_any_element()
+            let el = with_tool_tooltip(el, tool, cx);
+            if tool.id == "run" { self.with_run_dropdown(el, &bar, cx).into_any_element() } else { el.into_any_element() }
         };
         let group = |group: Group, cx: &mut Context<Self>| -> Vec<AnyElement> {
             shown.iter().filter(|&&ix| tools[ix].group == group).map(|&ix| button(ix, cx)).collect()
@@ -478,7 +479,8 @@ impl Workspace {
     /// the bar has no room for it.
     fn run_tools(&self, cx: &App) -> Vec<Tool> {
         let theme = crate::ui::chrome_theme(Theme::get(cx));
-        let selected = self.last_run.as_ref();
+        let selected = self.shown_selected_target(cx);
+        let selected = selected.as_ref();
         // From fields kept by events: reading terminals here would redraw the
         // window whenever one prints.
         let running_selected =
@@ -504,8 +506,8 @@ impl Workspace {
                 tint: Some(theme.success.into()),
                 tip: Some(run_tip),
                 priority: 0,
-                action: Box::new(Rerun),
-                run: |ws, window, cx| ws.rerun(&Rerun, window, cx),
+                action: Box::new(RunSelected),
+                run: |ws, window, cx| ws.run_selected(&RunSelected, window, cx),
             },
             Tool {
                 id: "debug-run",
@@ -516,11 +518,8 @@ impl Workspace {
                 tint: None,
                 tip: Some(debug_tip),
                 priority: 1,
-                action: Box::new(DebugConfiguration),
-                run: |ws, window, cx| match ws.last_run.clone() {
-                    Some(target) if target.debug.is_some() => ws.debug_target(target, window, cx),
-                    _ => ws.debug_configuration(&DebugConfiguration, window, cx),
-                },
+                action: Box::new(DebugSelected),
+                run: |ws, window, cx| ws.debug_selected(&DebugSelected, window, cx),
             },
         ];
         if running {
@@ -738,8 +737,40 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The activity bar's Run with the run widget's dropdown: a ▾ in its
+    /// button's corner that opens it beside the bar (Run's own click runs).
+    fn with_run_dropdown(&self, run: Stateful<Div>, bar: &BarSize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = crate::ui::chrome_theme(Theme::get(cx));
+        // The button's square is centered in its row.
+        let inset_x = (bar.width - bar.button) / 2.;
+        let inset_y = (bar.row - bar.button) / 2.;
+        let bounds = self.run_button_bounds.clone();
+        run.relative().child(super::title_tools::record_bounds(bounds, false)).child(
+            div()
+                .id("run-dropdown")
+                .absolute()
+                .right(px(inset_x - 2.))
+                .bottom(px(inset_y - 2.))
+                .size(px(12.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .cursor_pointer()
+                .hover_bg(theme.hover)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(|ws, _, window, cx| {
+                    cx.stop_propagation();
+                    ws.show_run_menu_at_button(window, cx);
+                }))
+                .child(crate::ui::icon_el(Icon::ChevronDown, px(9.), theme.text_muted.into())),
+        )
+    }
+}
+
 /// A tool button's tooltip (its label or tip, with its shortcut) and, for
-/// Run and Debug, the right-click that picks another run configuration.
+/// Run and Debug, the right-click that opens the run widget's dropdown.
 pub(super) fn with_tool_tooltip<E>(el: E, tool: &Tool, cx: &mut Context<Workspace>) -> E
 where
     E: StatefulInteractiveElement + InteractiveElement,
@@ -755,7 +786,7 @@ where
     if tool.group == Group::Run && tool.id != "stop-run" {
         el.on_mouse_down(MouseButton::Right, cx.listener(|ws, _, window, cx| {
             cx.stop_propagation();
-            ws.run_configuration(&RunConfiguration, window, cx);
+            ws.show_run_menu_at_button(window, cx);
         }))
     } else {
         el

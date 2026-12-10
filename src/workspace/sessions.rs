@@ -90,6 +90,8 @@ impl Workspace {
             folder_venvs,
             terminals,
             last_run,
+            run_selection: self.run_selection.clone(),
+            recent_runs: self.recent_runs.clone(),
             forwarded_ports: self.forwarded.iter().map(|f| f.remote).collect(),
             other: Default::default(),
         };

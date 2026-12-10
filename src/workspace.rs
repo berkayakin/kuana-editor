@@ -25,7 +25,7 @@ use crate::{
     document_store::{DocumentStore, DocumentStoreEvent},
     branch_picker::{BranchPicker, BranchPickerEvent},
     clone_dialog::{self, CloneDialog, CloneDialogEvent},
-    context_menu::{ContextMenu, ContextMenuEvent, MenuEntry},
+    context_menu::{ContextMenu, ContextMenuEvent, MenuBuilder, MenuEntry},
     input_dialog::{InputDialog, InputDialogEvent},
     encoding::TextEncoding,
     watcher::{self, FsChange, GitPath, Watcher},
@@ -71,7 +71,7 @@ use crate::{
     },
     syntax::Language,
     settings::{self, AutoSave, OpenFolderIn, Settings, StartupProblems},
-    run::{self, DebugSpec, RunTarget},
+    run::{self, DebugSpec, RunSelection, RunTarget},
     terminal::{RunState, TerminalClear, TerminalCopy, TerminalEvent, TerminalFind, TerminalPaste, TerminalView},
     theme::{self, Theme},
     preferences,
@@ -239,6 +239,9 @@ actions!(
         FocusPaneDown,
         RunConfiguration,
         Rerun,
+        RunSelected,
+        DebugSelected,
+        ChooseRunConfiguration,
         RerunFailedTests,
         StopRun,
         DebugConfiguration,
@@ -682,6 +685,8 @@ enum MenuAction {
     Encoding(TextEncoding, Entity<Editor>),
     /// A gutter ▶'s Run (false) or Debug (true).
     Launch(RunTarget, bool),
+    /// The run widget's dropdown: what Run and Debug run from now on.
+    SelectRun(RunSelection),
     /// A line number's breakpoint menu.
     Breakpoint(BreakpointEdit, Entity<Editor>, usize),
     /// The Commit view's repository picker: show this repository.
@@ -742,6 +747,7 @@ impl Clone for MenuAction {
             MenuAction::LineEndings(crlf, editor) => MenuAction::LineEndings(*crlf, editor.clone()),
             MenuAction::Encoding(encoding, editor) => MenuAction::Encoding(*encoding, editor.clone()),
             MenuAction::Launch(target, debug) => MenuAction::Launch(target.clone(), *debug),
+            MenuAction::SelectRun(selection) => MenuAction::SelectRun(selection.clone()),
             MenuAction::Breakpoint(edit, editor, row) => MenuAction::Breakpoint(*edit, editor.clone(), *row),
             MenuAction::Venv(choice) => MenuAction::Venv(choice.clone()),
             MenuAction::ShowRepository(store) => MenuAction::ShowRepository(store.clone()),
@@ -759,12 +765,18 @@ struct OpenContextMenu {
     menu: Entity<ContextMenu>,
     position: gpui::Point<Pixels>,
     actions: Vec<Option<MenuAction>>,
+    /// Each item's buttons' actions, by the item's index (the run widget's
+    /// ▶ and 🐞; see `ContextMenuEvent::ChoseButton`).
+    buttons: Vec<Vec<MenuAction>>,
     /// The tree entry that was right-clicked (highlighted while open).
     target: Option<PathBuf>,
     /// The Git panel row that was right-clicked: relative path, staged.
     git_target: Option<(String, bool)>,
     /// Which of the title bar's menus (☰, see `app_menu.rs`) this is.
     app_menu: Option<usize>,
+    /// The menu's corner at `position`: top left, unless it opens leftward
+    /// (the run widget's beside an activity bar on the window's right).
+    corner: gpui::Corner,
     _subscription: Subscription,
 }
 
@@ -892,6 +904,16 @@ pub struct Workspace {
 
     /// For Rerun.
     last_run: Option<RunTarget>,
+    /// What the Run and Debug buttons run (the run widget's choice).
+    run_selection: RunSelection,
+    /// The run widget's recent runs, newest first (`run::remember`).
+    recent_runs: Vec<RunTarget>,
+    /// What Current File runs, as the run widget last drew it: for which
+    /// file and which of its targets (`shown_selected_target`).
+    shown_current: std::cell::RefCell<Option<(PathBuf, Arc<Vec<RunTarget>>, Option<RunTarget>)>>,
+    /// Where the run widget's dropdown opens from, as last drawn: the title
+    /// bar's configuration button (true), or the activity bar's Run.
+    run_button_bounds: std::rc::Rc<std::cell::Cell<Option<(Bounds<Pixels>, bool)>>>,
     /// Run tabs still running: their configurations' names and commands.
     /// Kept from the terminal panel's events, so drawing the run widget
     /// reads no terminal: one printing would redraw the window at every
@@ -1466,6 +1488,10 @@ impl Workspace {
             // Closed unless it was open when the window last closed.
 
             last_run: None,
+            run_selection: RunSelection::CurrentFile,
+            recent_runs: Vec::new(),
+            run_button_bounds: Default::default(),
+            shown_current: Default::default(),
             running: Vec::new(),
             debug_active: false,
             debug: None,
