@@ -63,7 +63,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Run (⌃R / Shift+F10): the last configuration again, or the list.
+    /// Rerun Last: the last configuration again, or the list. (The
+    /// JetBrains keymap's Run, ⌃R / Shift+F10, is `RunSelected`.)
     pub(super) fn rerun(&mut self, _: &Rerun, window: &mut Window, cx: &mut Context<Self>) {
         match self.last_run.clone() {
             Some(target) => self.run_target(target, window, cx),
@@ -76,16 +77,19 @@ impl Workspace {
     pub(super) fn selected_target(&mut self, debug: bool, cx: &mut Context<Self>) -> Option<RunTarget> {
         match &self.run_selection {
             RunSelection::Config(target) => runnable(target, debug).cloned(),
-            RunSelection::CurrentFile => {
-                let editor = self.active_editor(cx)?;
-                let (path, language) = {
-                    let doc = editor.read(cx).doc.read(cx);
-                    (doc.path.clone()?, doc.language)
-                };
-                let targets = editor.update(cx, |e, cx| e.run_targets(cx));
-                run::current_file_target(&path, language, &targets, debug)
-            }
+            RunSelection::CurrentFile => self.current_file_target(debug, cx),
         }
+    }
+
+    /// What Current File runs (or debugs) in the active file.
+    fn current_file_target(&mut self, debug: bool, cx: &mut Context<Self>) -> Option<RunTarget> {
+        let editor = self.active_editor(cx)?;
+        let (path, language) = {
+            let doc = editor.read(cx).doc.read(cx);
+            (doc.path.clone()?, doc.language)
+        };
+        let targets = editor.update(cx, |e, cx| e.run_targets(cx));
+        run::current_file_target(&path, language, &targets, debug)
     }
 
     /// What Run would run, for drawing the run widget: from the active
@@ -153,6 +157,9 @@ impl Workspace {
             Some((bounds, true)) => RunMenuAnchor::Below(bounds),
             Some((bounds, false)) => RunMenuAnchor::Beside(bounds, self.sidebar_on_right(cx)),
             None => {
+                // Nowhere to anchor it (Find Action): about centered under the
+                // title bar, by half the dropdown's usual width (~300px; GPUI
+                // places a box by a corner, so its own width isn't known here).
                 let middle = point(self.viewport.width / 2. - px(150.), px(TAB_STRIP_HEIGHT));
                 RunMenuAnchor::Below(Bounds::new(middle, gpui::size(px(0.), px(0.))))
             }
@@ -165,7 +172,7 @@ impl Workspace {
     /// with a row's buttons, to run one now), and Edit Configurations….
     pub(super) fn show_run_menu(&mut self, anchor: RunMenuAnchor, window: &mut Window, cx: &mut Context<Self>) {
         self.close_modal(window, cx);
-        let current = self.selected_target_of(&RunSelection::CurrentFile, cx);
+        let current = self.current_file_target(false, cx);
         let all = self.find_configurations(None, false, cx).unwrap_or_default();
         let file = self.current_file_name(cx);
         let selection = self.run_selection.clone();
@@ -184,14 +191,6 @@ impl Workspace {
             open.corner = corner;
             open.buttons = buttons;
         }
-    }
-
-    /// What `selection` runs now (see `selected_target`), for Run.
-    fn selected_target_of(&mut self, selection: &RunSelection, cx: &mut Context<Self>) -> Option<RunTarget> {
-        let chosen = std::mem::replace(&mut self.run_selection, selection.clone());
-        let target = self.selected_target(false, cx);
-        self.run_selection = chosen;
-        target
     }
 
     /// Stop (⌘F2 / Ctrl+F2): interrupts the newest running program.

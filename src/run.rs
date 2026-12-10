@@ -1053,30 +1053,28 @@ pub fn script_target(path: &Path, language: Language) -> Option<RunTarget> {
 }
 
 fn script_target_here(path: &Path, language: Language) -> Option<RunTarget> {
-    {
-        let file = shell_quote(&path.to_string_lossy());
-        let dir = path.parent().unwrap_or(path);
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let (command, debug) = match language {
-            Language::Python => {
-                let debug = DebugSpec::Python { program: Some(path.to_path_buf()), module: None, args: Vec::new() };
-                (Some(format!("{} {file}", python())), Some(debug))
-            }
-            Language::JavaScript => (Some(format!("node {file}")), node_debug("node", &[&path.to_string_lossy()])),
-            Language::TypeScript | Language::Tsx => (Some(format!("npx tsx {file}")), node_debug("npx", &["tsx", &path.to_string_lossy()])),
-            Language::Shell => (Some(format!("bash {file}")), None),
-            Language::Go => {
-                let debug = DebugSpec::Go { mode: "debug".into(), program: path.to_path_buf(), args: Vec::new() };
-                (Some(format!("go run {file}")), Some(debug))
-            }
-            Language::Php => (Some(format!("php {file}")), None),
-            Language::Extension(_) if language.name() == "Oxie" => (Some(format!("oxie run {file}")), None),
-            Language::Extension(_) if language.name() == "Lyth" => (Some(format!("lyth run {file}")), None),
-            _ => (None, None),
-        };
-        let command = command?;
-        Some(RunTarget { name: format!("Run '{name}'"), command, cwd: dir.to_path_buf(), row: None, rows: 0..0, debug, test: None })
-    }
+    let file = shell_quote(&path.to_string_lossy());
+    let dir = path.parent().unwrap_or(path);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (command, debug) = match language {
+        Language::Python => {
+            let debug = DebugSpec::Python { program: Some(path.to_path_buf()), module: None, args: Vec::new() };
+            (Some(format!("{} {file}", python())), Some(debug))
+        }
+        Language::JavaScript => (Some(format!("node {file}")), node_debug("node", &[&path.to_string_lossy()])),
+        Language::TypeScript | Language::Tsx => (Some(format!("npx tsx {file}")), node_debug("npx", &["tsx", &path.to_string_lossy()])),
+        Language::Shell => (Some(format!("bash {file}")), None),
+        Language::Go => {
+            let debug = DebugSpec::Go { mode: "debug".into(), program: path.to_path_buf(), args: Vec::new() };
+            (Some(format!("go run {file}")), Some(debug))
+        }
+        Language::Php => (Some(format!("php {file}")), None),
+        Language::Extension(_) if language.name() == "Oxie" => (Some(format!("oxie run {file}")), None),
+        Language::Extension(_) if language.name() == "Lyth" => (Some(format!("lyth run {file}")), None),
+        _ => (None, None),
+    };
+    let command = command?;
+    Some(RunTarget { name: format!("Run '{name}'"), command, cwd: dir.to_path_buf(), row: None, rows: 0..0, debug, test: None })
 }
 
 /// What Run runs for the active file with Current File selected, given its

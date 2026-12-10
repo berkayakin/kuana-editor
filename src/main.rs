@@ -115,7 +115,7 @@ use crate::{
     editor::*,
     workspace::{
         CheckForUpdates, CloseTab, CloseWindow, DecreaseFontSize, FileStructure, Find, IncreaseFontSize, OpenSettings, OpenExtensions, ProjectTrust,
-        ResetFontSize, Rerun, RunConfiguration, SplitDown, SplitRight, StopRun, ShowFileHistory, ToggleGitLog, ToggleTerminal, FindAction, FindInFiles, GitBranches, GitStash, ManageRemotes, GitClone, GitFetch,
+        ResetFontSize, Rerun, RunConfiguration, RunSelected, DebugSelected, SplitDown, SplitRight, StopRun, ShowFileHistory, ToggleGitLog, ToggleTerminal, FindAction, FindInFiles, GitBranches, GitStash, ManageRemotes, GitClone, GitFetch,
         GitInit, GitPull, GitPush, GitSync, GitUndoCommit, GoToFile, GoToLine, MinimizeWindow, ZoomWindow, NewFile, NewWindow, NextTab, OpenFile,
         OpenFolder, OpenFolderInThisWindow, AddFolderToProject, ConnectToHost, ConnectToWsl, AttachToContainer, OpenInDevContainer, OpenRemote, PrevTab, Quit, RecentFiles, RecentProjects,
         Replace, ReplaceInFiles, Save, SaveAs, SearchEverywhere, SelectTheme, ShowCommit,
@@ -274,12 +274,14 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         Menu {
             name: "Run".into(),
             items: vec![
-                MenuItem::action("Run", Rerun),
+                MenuItem::action("Run", RunSelected),
+                MenuItem::action("Rerun Last", Rerun),
                 MenuItem::action("Run…", RunConfiguration),
                 MenuItem::action("Run at Caret", RunAtCaret),
                 MenuItem::action("Stop", StopRun),
                 MenuItem::action("Test Explorer", ShowTestExplorer),
                 MenuItem::separator(),
+                MenuItem::action("Debug", DebugSelected),
                 MenuItem::action("Debug at Caret", DebugAtCaret),
                 MenuItem::action("Debug…", DebugConfiguration),
                 MenuItem::action("Attach to Process…", AttachToProcess),

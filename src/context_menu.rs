@@ -296,6 +296,8 @@ pub struct ContextMenu {
     /// Where things were last drawn, to put the submenu beside its row: the
     /// menu, the submenus' rows, and the open submenu's size.
     drawn: Rc<Drawn>,
+    /// The open submenu's scroll, when it's taller than the window.
+    submenu_scroll: gpui::ScrollHandle,
     focus_handle: FocusHandle,
 }
 
@@ -397,7 +399,7 @@ impl ContextMenu {
             menus.0.retain(|menu| menu.upgrade().is_some());
             menus.0.push(me);
         });
-        Self { entries, selected: None, open: None, pending: None, pointer: None, drawn: Rc::default(), focus_handle }
+        Self { entries, selected: None, open: None, pending: None, pointer: None, drawn: Rc::default(), submenu_scroll: gpui::ScrollHandle::new(), focus_handle }
     }
 
     /// The pointer on a top-level row: selects it, opening its submenu (or
@@ -436,6 +438,9 @@ impl ContextMenu {
         self.pending = None;
         let open = self.is_submenu(ix).then_some(ix);
         if self.selected != Some(ix) || self.open != open {
+            if self.open != open {
+                self.submenu_scroll.set_offset(point(px(0.), px(0.)));
+            }
             self.selected = Some(ix);
             self.open = open;
             cx.notify();
@@ -455,12 +460,19 @@ impl ContextMenu {
         }
         self.pending = None;
         self.selected = Some(next);
+        // A long submenu scrolls to keep the row in view.
+        if let Some(parent) = parent_of(&self.entries, next) {
+            self.submenu_scroll.scroll_to_item(next - parent - 1);
+        }
         cx.notify();
     }
 
     /// Opens the submenu at `ix`, its first row selected.
     fn enter_submenu(&mut self, ix: usize, cx: &mut Context<Self>) {
         self.pending = None;
+        if self.open != Some(ix) {
+            self.submenu_scroll.set_offset(point(px(0.), px(0.)));
+        }
         self.open = Some(ix);
         self.selected = children(&self.entries, ix).find(|&i| self.entries[i].is_selectable()).or(Some(ix));
         cx.notify();
@@ -545,14 +557,29 @@ impl ContextMenu {
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(
                     Self::panel(theme)
-                        .id("submenu")
                         // A long list (every configuration) scrolls.
                         .max_h(window.viewport_size().height - px(2. * WINDOW_MARGIN))
-                        .overflow_y_scroll()
                         .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .children(rows)
+                        .child(
+                            div()
+                                .relative()
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .id("submenu")
+                                        .min_h_0()
+                                        .flex()
+                                        .flex_col()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.submenu_scroll)
+                                        .children(rows),
+                                )
+                                .child(crate::ui::scrollbar("submenu-scrollbar", &self.submenu_scroll, cx)),
+                        )
                         .child(
                             canvas(move |bounds, _, _| drawn.submenu.set(Some(bounds)), |_, _, _, _| {})
                                 .absolute()

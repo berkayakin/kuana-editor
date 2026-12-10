@@ -50,11 +50,11 @@ Other languages' extensions add their own ▶ (their `runnables.scm` and `tasks.
 project's commands (cargo run/test/build and binaries, `package.json` scripts with its package
 manager, go, Makefile targets, pytest, `cmake --build build` in a CMake project; `oxie run`/`test`/`build`/`fmt` in an Oxie project; `lyth run`/`test`/`build`/`vet`
 in a Go module with `.lyth` files) and the
-current file's tests. **Run** (⌃R / Shift+F10)
-repeats the last one (run or debugged), **Stop** (⌘F2 / Ctrl+F2) interrupts it.
+current file's tests. **Rerun Last** (Find Action) repeats the last one (run or debugged),
+**Stop** (⌘F2 / Ctrl+F2) interrupts it.
 
 The activity bar at the window's side has Run, Debug and, while something runs, Stop above the
-bottom panels' toggles. Run and Debug run the **selected configuration**, by default **Current
+bottom panels' toggles. Run (⌃R / Shift+F10) and Debug (⌃D / Shift+F9) run the **selected configuration**, by default **Current
 File**: the file you're in, as a whole (its program, all of a test file's tests, or the script
 itself). To pick another, open the dropdown with the ▾ in Run's corner, a right-click on Run or
 Debug, or **Choose Run Configuration…** in Find Action. It lists Current File, the five most

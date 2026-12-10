@@ -39,10 +39,10 @@ The table below is the JetBrains keymap.
 | Search the file tree (in the tree; ↑ ↓ go from match to match, Esc ends it) | type a name, or ⌘F | type a name, or Ctrl+F |
 | Move / close and open folders / open in the editor / back to the editor (in the file tree) | ↑ ↓ / ← → / ↩ / ⎋ | ↑ ↓ / ← → / Enter / Esc |
 | Terminal (open, focus, hide) | ⌥F12 | Alt+F12 |
-| Run… / Run again | ⌃⌥R / ⌃R | Alt+Shift+F10 / Shift+F10 |
+| Run… / Run the selected configuration | ⌃⌥R / ⌃R | Alt+Shift+F10 / Shift+F10 |
 | Run test or function at caret | ⌃⇧R | Ctrl+Shift+F10 |
 | Stop | ⌘F2 | Ctrl+F2 |
-| Debug… / Debug at caret | ⌃⌥D / ⌃⇧D | Alt+Shift+F9 / Ctrl+Shift+F9 |
+| Debug… / Debug the selected configuration / Debug at caret | ⌃⌥D / ⌃D / ⌃⇧D | Alt+Shift+F9 / Shift+F9 / Ctrl+Shift+F9 |
 | Toggle line breakpoint / conditional breakpoint | ⌘F8 / ⇧⌘F8 | Ctrl+F8 / Ctrl+Shift+F8 |
 | Toggle bookmark / with mnemonic | F3 / ⌥F3 | F11 / Ctrl+F11 |
 | Show Bookmarks | ⌘F3 | Shift+F11 |
