@@ -1,6 +1,6 @@
 //! What Kuana asks of the operating system that the crates it uses don't
 //! offer: keeping the computer awake while an agent works (`power`),
-//! telling the user something finished or needs them (`notify`), and
+//! asking whether it may notify (`notify`; the notifications are GPUI's), and
 //! dictation (`dictation`). GPUI-free,
 //! like `kuana-core`, and apart from it so the remote server doesn't carry
 //! these frameworks; on its own it can also be checked for the other systems

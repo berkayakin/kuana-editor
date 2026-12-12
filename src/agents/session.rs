@@ -245,6 +245,10 @@ pub struct Session {
     /// The MCP servers the agent was given (ACP's `mcpServers`).
     mcp_servers: Vec<Value>,
     permissions: HashMap<String, Responder>,
+    /// The question (its tool call's id) the system's notification about this
+    /// session offers to answer: once it's answered or dropped here, the
+    /// notification goes too, and its buttons can't answer a later one.
+    pub notified_question: Option<String>,
     requests: HashMap<u64, Responder>,
     next_request: u64,
     pump: Option<Task<()>>,
@@ -319,6 +323,7 @@ impl Session {
             mcp_servers: Vec::new(),
             pending_rewind: None,
             permissions: HashMap::new(),
+            notified_question: None,
             requests: HashMap::new(),
             next_request: 0,
             pump: None,
@@ -906,6 +911,7 @@ impl Session {
         for (_, responder) in self.permissions.drain() {
             responder.ok(json!({ "outcome": { "outcome": "cancelled" } }));
         }
+        self.withdraw_notification(cx);
         self.queued.clear();
         if matches!(self.state, State::Connecting) {
             // The agent may be up but the session not opened on it: it starts
@@ -926,6 +932,9 @@ impl Session {
     pub fn answer_permission(&mut self, tool_id: &str, option: &str, cx: &mut Context<Self>) {
         let Some(responder) = self.permissions.remove(tool_id) else { return };
         responder.ok(json!({ "outcome": { "outcome": "selected", "optionId": option } }));
+        if self.notified_question.as_deref() == Some(tool_id) {
+            self.withdraw_notification(cx);
+        }
         if let Some(tool) = self.transcript.tool_mut(tool_id)
             && let Some(permission) = &mut tool.permission
         {
@@ -1047,6 +1056,64 @@ impl Session {
 
     pub fn needs_you(&self) -> bool {
         self.state == State::Waiting || self.state == State::NeedsAuth
+    }
+
+    /// The question the agent asks now, if it's a permission: its tool call's
+    /// id and the choices.
+    pub fn open_permission(&self) -> Option<(&str, &[PermissionOption])> {
+        self.transcript.entries.iter().rev().find_map(|entry| match entry {
+            Entry::Tool(tool) => tool.permission.as_ref().filter(|p| p.open).map(|p| (tool.id.as_str(), p.options.as_slice())),
+            _ => None,
+        })
+    }
+
+    /// The system's notification that this session needs the user
+    /// (`needs_you`) or is done, tagged with its id so a newer one replaces it.
+    /// A permission it asks for can be given or refused from the notification:
+    /// its one-time choices are buttons (the lasting ones stay in Kuana, where
+    /// the request can be read in full); the question they answer comes second,
+    /// for `notified_question`.
+    pub fn notification(&self, needs_you: bool) -> (gpui::SystemNotification, Option<String>) {
+        let name = &self.agent_name;
+        let (title, body) = if needs_you {
+            (format!("{name} needs your answer"), self.open_question().unwrap_or_else(|| self.title.clone()))
+        } else if matches!(self.state, State::Failed(_)) {
+            (format!("{name} stopped"), self.title.clone())
+        } else {
+            (format!("{name} finished"), self.title.clone())
+        };
+        let question = self.open_permission().filter(|_| needs_you);
+        let actions: Vec<gpui::SystemNotificationAction> = question
+            .map(|(_, options)| {
+                options
+                    .iter()
+                    .filter(|o| matches!(o.kind.as_str(), "allow_once" | "reject_once"))
+                    .map(|o| gpui::SystemNotificationAction { id: o.id.clone().into(), label: o.name.clone().into() })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let asked = question.filter(|_| !actions.is_empty()).map(|(id, _)| id.to_string());
+        (gpui::SystemNotification { tag: self.id.clone().into(), title: title.into(), body: body.into(), actions }, asked)
+    }
+
+    /// A button on this session's notification: answers the question it
+    /// offered, if that's still open and `option` is one of its choices.
+    pub fn answer_notified(&mut self, option: &str, cx: &mut Context<Self>) {
+        let Some(tool_id) = self.notified_question.clone() else { return };
+        let offered = self.transcript.entries.iter().any(|entry| {
+            matches!(entry, Entry::Tool(tool) if tool.id == tool_id && tool.permission.as_ref().is_some_and(|p| p.open && p.options.iter().any(|o| o.id == option)))
+        });
+        if offered {
+            self.answer_permission(&tool_id, option, cx);
+        }
+    }
+
+    /// Takes back the system's notification about the question it offered to
+    /// answer: it's been answered, or dropped.
+    fn withdraw_notification(&mut self, cx: &mut Context<Self>) {
+        if self.notified_question.take().is_some() {
+            cx.dismiss_system_notification(&self.id).detach();
+        }
     }
 
     /// What the agent asks now: the title of the step it wants permission for
@@ -1426,6 +1493,7 @@ mod tests {
         session.update(cx, |s, cx| s.send("Say goodbye and check it".into(), vec![notes], cx));
         assert_eq!(session.read_with(cx, |s, _| s.title.clone()), "Say goodbye and check it");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut from_notification = false;
         loop {
             cx.run_until_parked();
             // Allow whatever the agent asks.
@@ -1436,6 +1504,30 @@ mod tests {
                 }).collect()
             });
             for id in waiting {
+                // The first is answered from the system's notification, as its
+                // Allow button does (`workspace::answer_from_notification`).
+                if !from_notification {
+                    from_notification = true;
+                    let (notification, asked) = session.read_with(cx, |s, _| s.notification(true));
+                    assert_eq!(asked.as_deref(), Some(id.as_str()));
+                    assert_eq!(notification.title.as_ref(), "Kuana Agent needs your answer");
+                    assert!(notification.body.starts_with("May it: "), "{}", notification.body);
+                    let buttons: Vec<(String, String)> = notification.actions.iter().map(|a| (a.id.to_string(), a.label.to_string())).collect();
+                    assert_eq!(buttons, [("allow".into(), "Allow".into()), ("reject".into(), "Reject".into())], "one-time choices only");
+                    session.update(cx, |s, cx| {
+                        s.notified_question = asked;
+                        // A choice the question doesn't offer answers nothing.
+                        s.answer_notified("allow_always", cx);
+                    });
+                    assert!(session.read_with(cx, |s, _| s.open_permission().is_some_and(|(open, _)| open == id)));
+                    assert!(cx.dismissed_system_notifications().is_empty());
+                    session.update(cx, |s, cx| s.answer_notified("allow", cx));
+                    // Answered: the notification asking goes, and its buttons answer nothing more.
+                    let tag = session.read_with(cx, |s, _| s.id.clone());
+                    assert_eq!(cx.dismissed_system_notifications(), [tag]);
+                    assert!(session.read_with(cx, |s, _| s.notified_question.is_none()));
+                    continue;
+                }
                 session.update(cx, |s, cx| s.answer_permission(&id, "allow", cx));
             }
             let (state, done) = session.read_with(cx, |s, _| (s.state.clone(), s.transcript.entries.iter().any(|e| matches!(e, Entry::Assistant { .. }))));
@@ -1454,6 +1546,9 @@ mod tests {
         let embedded = parts.iter().filter_map(|p| p["text"].as_str()).find(|t| t.ends_with("notes.md\">\nbe brief\n</context>"));
         assert!(embedded.is_some_and(|t| !t.contains("file://")), "{first}");
         assert_eq!(needs_you.get(), 2, "the edit and the command asked");
+        assert!(from_notification);
+        let (finished, asked) = session.read_with(cx, |s, _| s.notification(false));
+        assert_eq!((finished.title.as_ref(), finished.actions.len(), asked), ("Kuana Agent finished", 0, None));
         session.read_with(cx, |s, _| {
             let tools: Vec<(&str, Status)> = s.transcript.entries.iter().filter_map(|e| match e {
                 Entry::Tool(t) => Some((t.title.as_str(), t.status)),

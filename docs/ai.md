@@ -81,10 +81,14 @@ their own text size (15 points unless Settings → AI → Sessions → **Text si
   (Allow, Always Allow, Reject…). A session that waits for you lights its tab and its row, shows
   the question even if you'd scrolled up, and a toast tells you if you're elsewhere.
 - **Notifications**: when a session finishes or needs your answer while you're in another window
-  or app, the system tells you (as Claude's desktop app does) and the Dock icon bounces; clicking
-  the notification brings the session back. macOS asks once whether Kuana may notify, when you
-  start your first session. On Linux the desktop's notifications show it (a click isn't heard);
-  on Windows the taskbar button flashes. Settings → AI → Sessions → **Notify me** turns it off.
+  or app, the system tells you (as Claude's desktop app does), and the Dock icon bounces or the
+  taskbar button flashes; clicking the notification brings the session back. When the agent asks
+  for a permission, the notification has its one-time choices as buttons (**Allow**, **Reject**),
+  which answer without leaving what you're doing; choices that last (Always Allow) stay in the
+  session, where you can read the whole request. Answer in Kuana instead and the notification goes
+  away. macOS asks once whether Kuana may notify, when you start your first session. On Linux the
+  desktop's notification server shows them (buttons where it offers them); on Windows they're
+  toasts. Settings → AI → Sessions → **Notify me** turns them off.
 - **Staying awake**: while a session works, the computer doesn't fall asleep from being idle (the
   display may still turn off), so a long task isn't cut short. Settings → AI → Sessions → **Keep
   the computer awake** turns it off.

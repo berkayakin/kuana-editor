@@ -526,6 +526,10 @@ fn main() {
         let _ = open_tx.unbounded_send(urls);
     });
     app.run(move |cx: &mut App| {
+        // Before any window or notification: Windows' AppUserModelID (the
+        // installer's shortcuts carry the same, so the taskbar groups them with
+        // Kuana's windows, and toasts need one), Linux's notifying app name.
+        cx.set_app_identity("dev.kuana.editor", "Kuana");
         // Git's questions (passwords, passphrases) asked in a window.
         // Remote hosts' questions too (`kuana-server` relays them).
         kuana_core::remote::client::set_asker(std::sync::Arc::new(askpass::ask_remote));
@@ -594,18 +598,12 @@ fn main() {
             })
             .detach();
         }
-        // A click on an agent session's notification brings it back.
-        let (clicked_tx, mut clicked_rx) = futures::channel::mpsc::unbounded::<String>();
-        kuana_os::notify::on_click(move |id| {
-            let _ = clicked_tx.unbounded_send(id);
+        // A click on an agent session's notification brings it back; one of
+        // its buttons answers the question it asked, where it is.
+        cx.on_system_notification_response(|response, cx| match response.action_id {
+            None => workspace::show_notified_session(&response.tag, cx),
+            Some(option) => workspace::answer_from_notification(&response.tag, &option, cx),
         });
-        cx.spawn(async move |cx| {
-            use futures::StreamExt as _;
-            while let Some(id) = clicked_rx.next().await {
-                cx.update(|cx| workspace::show_notified_session(&id, cx));
-            }
-        })
-        .detach();
         // Quitting doesn't leave a file being saved half written.
         cx.on_app_quit(|_| {
             document::wait_for_saves();

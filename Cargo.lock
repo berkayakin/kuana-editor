@@ -4032,7 +4032,6 @@ dependencies = [
  "percent-encoding",
  "polling",
  "pulldown-cmark",
- "raw-window-handle",
  "regex",
  "ropey",
  "rumdl",
@@ -4096,7 +4095,6 @@ version = "0.4.2"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
  "objc2-av-foundation",
  "objc2-avf-audio",
  "objc2-core-foundation",

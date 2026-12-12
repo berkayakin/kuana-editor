@@ -56,8 +56,10 @@ Source: "..\assets\fonts\OFL.txt"; DestDir: "{app}"; DestName: "Vidaloka-OFL.txt
 Source: "..\assets\fonts\JetBrainsMono-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Kuana"; Filename: "{app}\kuana.exe"
-Name: "{autodesktop}\Kuana"; Filename: "{app}\kuana.exe"; Tasks: desktopicon
+; The AppUserModelID Kuana gives itself (`set_app_identity` in main.rs): the taskbar groups the
+; shortcuts with its windows, and the Start menu's carries the name its notifications show.
+Name: "{autoprograms}\Kuana"; Filename: "{app}\kuana.exe"; AppUserModelID: "dev.kuana.editor"
+Name: "{autodesktop}\Kuana"; Filename: "{app}\kuana.exe"; AppUserModelID: "dev.kuana.editor"; Tasks: desktopicon
 
 ; Open With: Kuana is offered for text, docs and code files, never made their default app (the
 ; user picks that with "Always"). HKA is HKCU here, as the install is per user. Each extension

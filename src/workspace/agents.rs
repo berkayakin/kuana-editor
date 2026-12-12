@@ -583,13 +583,10 @@ impl Workspace {
                     // Elsewhere (another window, another app): the system tells
                     // too, and a click comes back here (`show_notified_session`).
                     if !window.is_window_active() && Settings::get(cx).agent_notifications() {
-                        let (title, body) = match event {
-                            SessionEvent::NeedsYou => (format!("{} needs your answer", s.agent_name), s.open_question().unwrap_or_else(|| s.title.clone())),
-                            _ if failed => (format!("{} stopped", s.agent_name), s.title.clone()),
-                            _ => (format!("{} finished", s.agent_name), s.title.clone()),
-                        };
-                        kuana_os::notify::show(&title, &body, &s.id);
-                        kuana_os::notify::request_attention(native_window(window));
+                        let (notification, asked) = s.notification(matches!(event, SessionEvent::NeedsYou));
+                        cx.show_system_notification(notification);
+                        session.update(cx, |s, _| s.notified_question = asked);
+                        window.request_attention();
                     }
                     self.toast_with_button(ToastKind::Info, message, None, Some(ToastButton::ShowAgents), cx);
                 }
@@ -1507,24 +1504,12 @@ pub fn show_dictation_error(why: String, cx: &mut App) {
     }
 }
 
-/// The window's native handle where the system wants one for attention
-/// (Windows' `HWND`, whose taskbar button flashes).
-fn native_window(window: &Window) -> Option<isize> {
-    #[cfg(target_os = "windows")]
-    {
-        // Window's own `window_handle()` (a GPUI `AnyWindowHandle`) shadows the trait's.
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        if let Ok(handle) = HasWindowHandle::window_handle(window)
-            && let RawWindowHandle::Win32(win32) = handle.as_raw()
-        {
-            return Some(win32.hwnd.get());
-        }
-        None
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = window;
-        None
+/// A button on a session's notification: the answer to the question it
+/// offered, given without bringing Kuana forward.
+pub fn answer_from_notification(id: &str, option: &str, cx: &mut App) {
+    let session = store::store(cx).and_then(|store| store.read(cx).live().iter().find(|s| s.read(cx).id == id).cloned());
+    if let Some(session) = session {
+        session.update(cx, |s, cx| s.answer_notified(option, cx));
     }
 }
 

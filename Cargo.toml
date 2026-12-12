@@ -147,10 +147,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 trash = "5"
 
-[target.'cfg(target_os = "windows")'.dependencies]
-# The window's HWND, whose taskbar button flashes for an agent session's news.
-raw-window-handle = "0.6"
-
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"
 
