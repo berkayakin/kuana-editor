@@ -525,7 +525,7 @@ impl DatabaseView {
     fn on_escape(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if !self.filter.read(cx).text(cx).is_empty() {
             self.filter.update(cx, |e, cx| e.set_text("", cx));
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             return;
         }
         cx.emit(DatabaseEvent::Leave);
@@ -552,7 +552,7 @@ impl DatabaseView {
                 .child(icon_el(if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, px(14.), theme.text_dim.into()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.selected = Some(id.clone());
                     if let NodeId::Connection(conn) = &id
                         && !this.model.read(cx).is_connected(conn)
@@ -596,7 +596,7 @@ impl DatabaseView {
             )
             .children(row.detail.clone().map(|d| {
                 div()
-                    .flex_shrink()
+                    .flex_shrink(1.)
                     .min_w_0()
                     .truncate()
                     .text_size(px(11.5))
@@ -604,13 +604,13 @@ impl DatabaseView {
                     .child(d)
             }))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 this.activate(ix, event.click_count() > 1, cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.selected = Some(id.clone());
                     cx.emit(DatabaseEvent::Menu { node: id.clone(), position: event.position });
                     cx.notify();
@@ -704,7 +704,7 @@ impl Render for DatabaseView {
                             range.filter(|&ix| ix < this.rows.len()).map(|ix| this.render_row(ix, focused, cx)).collect()
                         }),
                     )
-                    .track_scroll(self.scroll.clone())
+                    .track_scroll(&self.scroll)
                     .size_full()
                     .pb_2(),
                 )

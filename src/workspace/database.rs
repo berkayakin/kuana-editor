@@ -60,7 +60,7 @@ impl Workspace {
             self.focus_active(window, cx);
         } else {
             self.set_view_shown(SidebarMode::Database, true);
-            window.focus(&self.database.focus_handle(cx));
+            window.focus(&self.database.focus_handle(cx), cx);
         }
         self.save_state(cx);
         cx.notify();
@@ -154,7 +154,7 @@ impl Workspace {
                     }
                     ws.database.update(cx, |v, cx| v.expand_connection(&id, cx));
                     if let Some((editor, scope)) = then.and_then(|w| Some((w.editor.upgrade()?, w.scope))) {
-                        window.focus(&editor.focus_handle(cx));
+                        window.focus(&editor.focus_handle(cx), cx);
                         ws.run_sql(editor, scope, window, cx);
                     }
                 }

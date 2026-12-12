@@ -463,7 +463,7 @@ impl Workspace {
         }
         let shown: Vec<Entity<Editor>> = self.center.panes().iter().filter_map(|p| p.read(cx).active_item()?.editor().cloned()).collect();
         for editor in shown {
-            editor.update(cx, |e, cx| e.secondary_modifier_changed(event.modifiers.secondary(), window, cx));
+            editor.update(cx, |e, cx| e.secondary_modifier_changed(event.modifiers.secondary(cx), window, cx));
         }
         let m = event.modifiers;
         if m.shift && !m.control && !m.alt && !m.platform && !m.function {

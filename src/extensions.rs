@@ -492,7 +492,7 @@ pub fn reload(cx: &mut App) {
                 }
             };
             set_building(&extension, &name, false);
-            cx.update(|cx| changed(Some(message), cx)).ok();
+            cx.update(|cx| changed(Some(message), cx));
         }
     })
     .detach();

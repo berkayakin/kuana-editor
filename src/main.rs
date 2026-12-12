@@ -109,7 +109,7 @@ mod wrap;
 
 use std::path::PathBuf;
 
-use gpui::{App, Application, Menu, MenuItem};
+use gpui::{App, Menu, MenuItem};
 
 use crate::{
     editor::*,
@@ -175,6 +175,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
     if mac {
         menus.push(Menu {
             name: "Kuana".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("About Kuana", about::About),
                 MenuItem::action("Check for Updates…", CheckForUpdates),
@@ -190,9 +191,10 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         });
     }
     menus.extend([
-        Menu { name: "File".into(), items: file },
+        Menu { name: "File".into(), items: file, disabled: false },
         Menu {
             name: "Edit".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Undo", Undo),
                 MenuItem::action("Redo", Redo),
@@ -218,6 +220,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         },
         Menu {
             name: "Navigate".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Back", NavigateBack),
                 MenuItem::action("Forward", NavigateForward),
@@ -248,6 +251,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         },
         Menu {
             name: "View".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Toggle Sidebar", ToggleSidebar),
                 MenuItem::action("Toggle Second Sidebar", ToggleSecondSidebar),
@@ -273,6 +277,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         },
         Menu {
             name: "Run".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Run", RunSelected),
                 MenuItem::action("Rerun Last", Rerun),
@@ -297,6 +302,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         },
         Menu {
             name: "Git".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Commit…", ShowCommit),
                 MenuItem::action("Update Project…", GitPull),
@@ -322,6 +328,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
         // lists the open windows in it and in the Dock icon's menu.
         Menu {
             name: "Window".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Minimize", MinimizeWindow),
                 MenuItem::action("Zoom", ZoomWindow),
@@ -330,6 +337,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
     } else {
         Menu {
             name: "Help".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Welcome Setup…", WelcomeSetup),
                 MenuItem::separator(),
@@ -505,7 +513,7 @@ fn main() {
     // Finder (Open With, double-click) and the `kuana` command send paths as
     // open-file events; they're handled once the app is running.
     let (open_tx, mut open_rx) = futures::channel::mpsc::unbounded::<Vec<String>>();
-    let app = Application::new().with_assets(assets::Assets);
+    let app = gpui_platform::application().with_assets(assets::Assets);
     // Later launches' paths come the same way (none: see below).
     if let Some(instance) = instance {
         let open_tx = open_tx.clone();
@@ -525,9 +533,7 @@ fn main() {
             cx.spawn(async move |cx| {
                 use futures::StreamExt as _;
                 while let Some(question) = questions.next().await {
-                    if cx.update(|cx| ask_in_window(question, cx)).is_err() {
-                        break;
-                    }
+                    cx.update(|cx| ask_in_window(question, cx));
                 }
             })
             .detach();
@@ -536,7 +542,7 @@ fn main() {
             use futures::StreamExt as _;
             while let Some(urls) = open_rx.next().await {
                 let paths = cli::paths_from_urls(&urls);
-                let opened = match (urls.is_empty(), paths.is_empty()) {
+                match (urls.is_empty(), paths.is_empty()) {
                     // A launch without paths on macOS: the running Kuana comes
                     // to the front, as a click on its Dock icon does.
                     (true, _) if cfg!(target_os = "macos") => cx.update(|cx| cx.activate(true)),
@@ -545,14 +551,11 @@ fn main() {
                     (true, _) => cx.update(|cx| {
                         let front = cx.active_window().or_else(|| cx.windows().into_iter().next());
                         let near = front.and_then(|w| w.update(cx, |_, window, _| window.bounds()).ok());
-                        workspace::open_window(near, cx, |_, _, _| {});
+                        workspace::open_window(near, cx, |_, _, _| {}).detach();
                         cx.activate(true);
                     }),
-                    (false, true) => Ok(()),
+                    (false, true) => {}
                     (false, false) => cx.update(|cx| open_external(paths, cx)),
-                };
-                if opened.is_err() {
-                    break;
                 }
             }
         })
@@ -573,9 +576,7 @@ fn main() {
             cx.spawn(async move |cx| {
                 use futures::StreamExt;
                 while let Some(request) = requests.next().await {
-                    if cx.update(|cx| workspace::handle_extension_request(request, cx)).is_err() {
-                        break;
-                    }
+                    cx.update(|cx| workspace::handle_extension_request(request, cx));
                 }
             })
             .detach();
@@ -601,9 +602,7 @@ fn main() {
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
             while let Some(id) = clicked_rx.next().await {
-                if cx.update(|cx| workspace::show_notified_session(&id, cx)).is_err() {
-                    break;
-                }
+                cx.update(|cx| workspace::show_notified_session(&id, cx));
             }
         })
         .detach();
@@ -623,7 +622,7 @@ fn main() {
         cx.on_action(|_: &OpenSettings, cx| preferences::open(None, cx));
         cx.on_action(|_: &OpenExtensions, cx| preferences::open(Some(preferences::Page::Extensions), cx));
         cx.on_action(|_: &NewWindow, cx| {
-            workspace::open_window(None, cx, |_, _, _| {});
+            workspace::open_window(None, cx, |_, _, _| {}).detach();
         });
         // Menu items show their shortcuts; another keymap changes them.
         cx.observe_global::<keymap::Installed>(|cx| cx.set_menus(menus())).detach();
@@ -656,28 +655,35 @@ fn main() {
         // The menu bar comes once the window has drawn: setting it makes AppKit load its
         // Writing Tools (~100 ms), which held the first frame back. A frame's callbacks run
         // before it draws, so the second frame's, after the first is on screen.
-        match first {
-            Some(window) => {
-                window
-                    .update(cx, |_, window, _| {
-                        window.on_next_frame(|window, _| window.on_next_frame(|_, cx| cx.set_menus(menus())))
-                    })
-                    .ok();
-            }
-            None => cx.set_menus(menus()),
-        }
         cx.activate(true);
-        match autopilot {
-            Some(steps) => autopilot::run(steps, cx),
-            // A scripted run has no one to ask.
-            None => {
-                if let (Some(window), Some(config)) = (first, theme::config_dir()) {
-                    window.update(cx, |_, window, cx| panic_log::offer_report(&config.join("logs"), window, cx)).ok();
+        // The window opens on the next turn of the event loop.
+        cx.spawn(async move |cx| {
+            let first = first.await;
+            cx.update(|cx| {
+                match first {
+                    Some(window) => {
+                        window
+                            .update(cx, |_, window, _| {
+                                window.on_next_frame(|window, _| window.on_next_frame(|_, cx| cx.set_menus(menus())))
+                            })
+                            .ok();
+                    }
+                    None => cx.set_menus(menus()),
                 }
-            }
-        }
+                match autopilot {
+                    Some(steps) => autopilot::run(steps, cx),
+                    // A scripted run has no one to ask.
+                    None => {
+                        if let (Some(window), Some(config)) = (first, theme::config_dir()) {
+                            window.update(cx, |_, window, cx| panic_log::offer_report(&config.join("logs"), window, cx)).ok();
+                        }
+                    }
+                }
+            });
+        })
+        .detach();
         // The About window alone doesn't keep Kuana running.
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             if cx.windows().iter().all(|w| w.downcast::<workspace::Workspace>().is_none()) {
                 cx.quit();
             }
@@ -713,7 +719,7 @@ fn open_external(paths: Vec<std::path::PathBuf>, cx: &mut App) {
             window.update(cx, |ws, window, cx| ws.open_external(paths, window, cx)).ok();
         }
         None => {
-            workspace::open_window(None, cx, move |ws, window, cx| ws.open_external(paths, window, cx));
+            workspace::open_window(None, cx, move |ws, window, cx| ws.open_external(paths, window, cx)).detach();
         }
     }
 }

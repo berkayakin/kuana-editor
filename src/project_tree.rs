@@ -714,7 +714,7 @@ impl ProjectTree {
                 input
             }
         };
-        window.focus(&input.focus_handle(cx));
+        window.focus(&input.focus_handle(cx), cx);
         cx.notify();
         Some(input)
     }
@@ -725,7 +725,7 @@ impl ProjectTree {
         let Some(mut search) = self.search.take() else { return };
         search.free_matches(cx);
         if search.input.focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         if !search.opened.is_empty() {
             cx.emit(TreeEvent::Toggled);
@@ -1104,7 +1104,7 @@ impl Render for ProjectTree {
                     .collect()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .size_full()
         // Puts the first row's text level with the tab labels beside it
         // (GPUI applies a uniform list's own padding twice, so this is 2px).
@@ -1130,7 +1130,7 @@ impl Render for ProjectTree {
                     cx.listener(|tree, _: &MouseDownEvent, window, cx| {
                         if let Some(search) = &tree.search {
                             window.prevent_default();
-                            window.focus(&search.input.focus_handle(cx));
+                            window.focus(&search.input.focus_handle(cx), cx);
                         }
                     }),
                 )
@@ -1692,7 +1692,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(rows(cx), ["docs", "src", "  ui", "  main.rs", "README.md"]);
         // ← closes the selected folder.
-        cx.update(|window, cx| window.focus(&tree.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&tree.focus_handle(cx), cx));
         cx.simulate_keystrokes("left");
         assert_eq!(rows(cx), ["docs", "src", "README.md"]);
 
@@ -1752,7 +1752,7 @@ mod tests {
         // Find starts a search too; leaving the tree ends it.
         cx.simulate_keystrokes("secondary-f d o c");
         assert_eq!(selected(cx), Some(dir.join("docs")));
-        cx.update(|window, _| window.blur());
+        cx.update(|window, cx| window.blur(cx));
         // The window draws before the next key, telling the tree its focus went.
         cx.simulate_keystrokes("escape");
         tree.read_with(cx, |t, _| assert!(t.search.is_none()));
@@ -1782,7 +1782,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             window.activate_window();
-            window.focus(&tree.focus_handle(cx));
+            window.focus(&tree.focus_handle(cx), cx);
         });
         cx.run_until_parked();
         let rows = |cx: &mut VisualTestContext| {
@@ -1822,7 +1822,7 @@ mod tests {
         // A selection that's a match, in a closed folder, is shown there.
         tree.update(cx, |t, cx| t.collapse_all(cx));
         cx.run_until_parked();
-        cx.update(|window, cx| window.focus(&tree.focus_handle(cx)));
+        cx.update(|window, cx| window.focus(&tree.focus_handle(cx), cx));
         cx.simulate_keystrokes("o n e");
         assert_eq!(selected(cx), Some(dir.join("b/one.md")));
         assert_eq!(rows(cx), ["a", "b", "  one.md", "c"]);

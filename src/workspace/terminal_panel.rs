@@ -180,7 +180,7 @@ impl TerminalPanel {
         g.active = ix.min(g.tabs.len().saturating_sub(1));
         self.active = group;
         if let Some(terminal) = self.active_terminal() {
-            window.focus(&terminal.focus_handle(cx));
+            window.focus(&terminal.focus_handle(cx), cx);
         }
         cx.emit(TerminalPanelEvent::Activated);
         cx.notify();

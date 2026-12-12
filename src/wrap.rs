@@ -251,7 +251,7 @@ impl<'a> Measure<'a> {
         if from < dl.text.len() {
             fragments.push(LineFragment::text(&dl.text[from..]));
         }
-        at(self.wrapper.wrap_line(&fragments, self.width).map(|b| (b.ix, b.next_indent)).collect())
+        at(self.wrapper.wrap_line(&fragments, self.width, gpui::IndentAdjustment::SameIndent).map(|b| (b.ix, b.next_indent)).collect())
     }
 }
 

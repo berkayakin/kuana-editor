@@ -54,7 +54,7 @@ use gpui::{
     FontStyle,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render,
-    ScrollWheelEvent, ShapedLine, SharedString, Style, Task, TextRun, UTF16Selection,
+    ScrollEvent, ShapedLine, SharedString, Style, Task, TextRun, UTF16Selection,
     UnderlineStyle, Window, actions, div, fill, font, point, prelude::*, px, relative, size,
 };
 
@@ -1106,7 +1106,7 @@ impl Editor {
         let offset = self.doc.read(cx).clip(offset);
         self.set_selections(vec![Selection::cursor(offset)], 0, cx);
         self.center_on_next_frame = true;
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
     }
 
     /// `go_to` as a navigation: where the caret was can be gone back to.
@@ -2295,7 +2295,7 @@ impl Editor {
                 WrapMap::measure(key, version, &folds, inlays, &rope, &text_system, font, char_width, &cancelled)
             }
         });
-        let task = match cx.background_executor().block_with_timeout(WRAP_BUDGET, task) {
+        let task = match cx.foreground_executor().block_with_timeout(WRAP_BUDGET, task) {
             Ok(map) => return map,
             Err(task) => task,
         };
@@ -3543,7 +3543,7 @@ impl Editor {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.sync_wrap(cx);
         let Some(layout) = self.layout.clone() else { return };
 
@@ -3657,7 +3657,7 @@ impl Editor {
         let offset = self.offset_for_position(event.position, window, cx);
         let in_gutter = event.position.x < layout.bounds.left() + layout.gutter_width;
         // ⌘-click (Ctrl-click elsewhere): Go to Declaration.
-        if event.modifiers.secondary() && !in_gutter && event.click_count == 1 && !self.is_chromeless() {
+        if event.modifiers.secondary(cx) && !in_gutter && event.click_count == 1 && !self.is_chromeless() {
             // Focus may go to the declaration's file, and ⌘ up with it.
             self.link_word(None, cx);
             self.set_selections(vec![Selection::cursor(offset)], 0, cx);
@@ -3770,7 +3770,7 @@ impl Editor {
         if self.mode != EditorMode::Full {
             return;
         }
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         self.sync_wrap(cx);
         self.open_hunk = None;
         if let Some(layout) = self.layout.clone()
@@ -3874,7 +3874,7 @@ impl Editor {
             } else {
                 self.hover_at(event.position, window, cx);
             }
-            self.update_link(event.position, event.modifiers.secondary(), window, cx);
+            self.update_link(event.position, event.modifiers.secondary(cx), window, cx);
         }
         // With the button down, `on_mouse_drag` (heard window-wide).
     }
@@ -3977,7 +3977,7 @@ impl Editor {
         self.h_scrollbar_drag = None;
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let line_height = self.layout.as_ref().map_or(px(20.), |l| l.line_height);
         let mut delta = event.delta.pixel_delta(line_height);
         // Shift turns a mouse wheel sideways (where the system doesn't already).
@@ -6108,7 +6108,7 @@ impl Editor {
                 .overflow_hidden()
                 .text_size(px(12.5))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
@@ -6666,7 +6666,7 @@ impl Render for Editor {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .relative()
             .child(EditorElement { editor: cx.entity() })
             .children(popover)
@@ -6814,7 +6814,7 @@ pub struct FrameLayout {
     numbers: Vec<(Point<Pixels>, ShapedLine)>,
     gutter_marks: Vec<PaintQuad>,
     /// Shapes that aren't rectangles (logpoints' diamonds).
-    gutter_paths: Vec<(gpui::Path<Pixels>, Hsla)>,
+    gutter_paths: Vec<(gpui::Path, Hsla)>,
     /// Fold arrows: bounds, icon and color.
     fold_icons: Vec<(Bounds<Pixels>, &'static str, Hsla)>,
     /// Text over the gutter's marks (bookmarks' mnemonics).
@@ -6844,14 +6844,6 @@ pub struct FrameLayout {
 
 struct EditorElement {
     editor: Entity<Editor>,
-}
-
-impl IntoElement for EditorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for EditorElement {
@@ -6967,17 +6959,17 @@ impl Element for EditorElement {
                 window.paint_quad(q);
             }
             for (origin, line) in &frame.lines {
-                line.paint(*origin, line_height, window, cx).ok();
+                line.paint(*origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
             }
             for (origin, line) in &frame.inline_texts {
-                line.paint(*origin, line_height, window, cx).ok();
+                line.paint(*origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
             }
             for q in frame.cursors.drain(..) {
                 window.paint_quad(q);
             }
         });
         for (origin, line) in &frame.numbers {
-            line.paint(*origin, line_height, window, cx).ok();
+            line.paint(*origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
         }
         for q in frame.gutter_marks.drain(..) {
             window.paint_quad(q);
@@ -6986,10 +6978,10 @@ impl Element for EditorElement {
             window.paint_path(path, color);
         }
         for (bounds, icon, color) in frame.fold_icons.drain(..) {
-            window.paint_svg(bounds, icon.into(), gpui::TransformationMatrix::unit(), color, cx).ok();
+            window.paint_svg(bounds, icon.into(), None, gpui::TransformationMatrix::unit(), color, cx).ok();
         }
         for (origin, line) in &frame.gutter_labels {
-            line.paint(*origin, line_height, window, cx).ok();
+            line.paint(*origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
         }
         // Sticky scroll's pinned lines, over everything but the scrollbar.
         for q in frame.sticky_bgs.drain(..) {
@@ -6997,11 +6989,11 @@ impl Element for EditorElement {
         }
         window.with_content_mask(Some(ContentMask { bounds: frame.text_bounds }), |window| {
             for (origin, line) in &frame.sticky_lines {
-                line.paint(*origin, line_height, window, cx).ok();
+                line.paint(*origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
             }
         });
         for (origin, line) in &frame.sticky_numbers {
-            line.paint(*origin, line_height, window, cx).ok();
+            line.paint(*origin, line_height, gpui::TextAlign::Left, None, window, cx).ok();
         }
         if let Some(bounds) = frame.minimap_bounds {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -7668,7 +7660,7 @@ mod todo_tests {
 mod frame_tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui::{AnyView, AppContext, TestAppContext, VisualTestContext};
+    use gpui::{AppContext, TestAppContext, VisualTestContext};
 
     use super::*;
 
@@ -7691,14 +7683,6 @@ mod frame_tests {
     struct Probe {
         editor: Entity<Editor>,
         frame: Rc<RefCell<Option<FrameLayout>>>,
-    }
-
-    impl IntoElement for Probe {
-        type Element = Self;
-
-        fn into_element(self) -> Self {
-            self
-        }
     }
 
     impl Element for Probe {
@@ -7732,23 +7716,24 @@ mod frame_tests {
     /// wrap (long lines break at a fixed column then).
     fn editor(text: String, cx: &mut TestAppContext) -> (Entity<Editor>, Entity<Host>, &mut VisualTestContext) {
         cx.update(|cx| cx.set_global(Theme::blank_for_tests()));
+        // Made in the window, as the app makes editors: their tasks find it there (`update_in`).
+        let cx = cx.add_empty_window();
         let editor = cx.new(|cx| {
             let mut e = Editor::new(Document::from_text(text, None), cx);
             e.soft_wrap = false;
             e
         });
         let host = cx.new(|_| Host { editor: editor.clone(), frame: Rc::default() });
-        let cx = cx.add_empty_window();
         cx.update(|window, cx| {
             window.activate_window();
-            window.focus(&editor.focus_handle(cx));
+            window.focus(&editor.focus_handle(cx), cx);
         });
         cx.run_until_parked();
         (editor, host, cx)
     }
 
     fn frame(host: &Entity<Host>, cx: &mut VisualTestContext) -> FrameLayout {
-        cx.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| AnyView::from(host.clone()));
+        cx.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| gpui::IntoElement::into_element(gpui::AnyView::from(host.clone())));
         host.update(cx, |h, _| h.frame.borrow_mut().take()).expect("laid out")
     }
 
@@ -8061,7 +8046,7 @@ mod frame_tests {
         let redraw = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear();
+                window.draw(cx).clear(cx);
             })
         };
         redraw(cx);
@@ -8118,7 +8103,7 @@ mod frame_tests {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.refresh();
-                window.draw(cx).clear();
+                window.draw(cx).clear(cx);
             })
         };
         let marks = |cx: &mut VisualTestContext| editor.update(cx, |e, _| e.run_rows.1.iter().map(|(row, _)| *row).collect::<Vec<_>>());
@@ -8179,7 +8164,7 @@ mod frame_tests {
     }
 
     fn frame_width(host: &Entity<Host>, width: f32, cx: &mut VisualTestContext) -> FrameLayout {
-        cx.draw(point(px(0.), px(0.)), size(px(width), px(600.)), |_, _| AnyView::from(host.clone()));
+        cx.draw(point(px(0.), px(0.)), size(px(width), px(600.)), |_, _| gpui::IntoElement::into_element(gpui::AnyView::from(host.clone())));
         host.update(cx, |h, _| h.frame.borrow_mut().take()).expect("laid out")
     }
 

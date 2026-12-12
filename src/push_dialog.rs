@@ -57,7 +57,7 @@ impl EventEmitter<PushDialogEvent> for PushDialog {}
 impl PushDialog {
     pub fn new(repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         let mut dialog = Self {
             repo,
             preview: None,
@@ -112,8 +112,8 @@ impl PushDialog {
     }
 
     /// Gives the dialog the keyboard (a click on a commit's row).
-    pub fn focus(&self, window: &mut Window) {
-        window.focus(&self.focus_handle);
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
     }
 
     fn commits(&self) -> &[git::LogEntry] {
@@ -382,7 +382,7 @@ impl Render for PushDialog {
                                         .when(is_selected, |el| el.bg(theme.accent_soft))
                                         .row_hover(theme.hover)
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.focus(window);
+                                            this.focus(window, cx);
                                             this.select(ix, cx);
                                         }))
                                         .child(icon_el(Icon::GitCommit, px(13.), theme.text_dim.into()))
@@ -394,7 +394,7 @@ impl Render for PushDialog {
                             .collect()
                     })
                 })
-                .track_scroll(self.scroll.clone())
+                .track_scroll(&self.scroll)
                 .flex_1()
                 .h_full()
                 .py_1()
@@ -436,7 +436,7 @@ impl Render for PushDialog {
                 .items_center()
                 .gap_1()
                 .min_w_0()
-                .flex_shrink()
+                .flex_shrink(1.)
                 .cursor_pointer()
                 .text_size(px(12.5))
                 .text_color(theme.text_muted)

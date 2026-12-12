@@ -303,7 +303,7 @@ impl Workspace {
             })
             // Whatever still doesn't fit is cut at its start, the status bar's
             // middle, rather than past the window's edge.
-            .child(div().flex().flex_shrink().min_w_0().overflow_hidden().justify_end().children(right))
+            .child(div().flex().flex_shrink(1.).min_w_0().overflow_hidden().justify_end().children(right))
     }
 }
 

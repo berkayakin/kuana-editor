@@ -390,7 +390,7 @@ impl Workspace {
             }
             OnboardingEvent::Problems(problems) => ws.report_config_problems(problems.clone(), cx),
         });
-        window.focus(&onboarding.focus_handle(cx));
+        window.focus(&onboarding.focus_handle(cx), cx);
         self.onboarding = Some((onboarding, subscription));
         cx.notify();
     }
@@ -442,11 +442,11 @@ fn show_recent_projects_soon(projects: Vec<PathBuf>, cx: &mut App) {
         if LATEST.load(Ordering::Relaxed) != this {
             return;
         }
+        let removed = cx.update(|cx| crate::cli::show_recent_projects(&existing, cx)).await;
+        if removed.is_empty() {
+            return;
+        }
         cx.update(|cx| {
-            let removed = crate::cli::show_recent_projects(&existing, cx);
-            if removed.is_empty() {
-                return;
-            }
             // The whole list again, under the same key: a change waiting
             // under it (the list `update_recent_projects` just set) would
             // otherwise be replaced by a removal alone. `load` has it applied.
@@ -465,8 +465,7 @@ fn show_recent_projects_soon(projects: Vec<PathBuf>, cx: &mut App) {
                         .ok();
                 }
             }
-        })
-        .ok();
+        });
     })
     .detach();
 }

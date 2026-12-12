@@ -124,14 +124,6 @@ impl<E: InteractiveElement> InteractiveElement for Transition<E> {
 
 impl<E: StatefulInteractiveElement> StatefulInteractiveElement for Transition<E> {}
 
-impl<E: IntoElement + 'static> IntoElement for Transition<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<E: IntoElement + 'static> Element for Transition<E> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = Option<Hitbox>;

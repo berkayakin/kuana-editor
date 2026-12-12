@@ -29,7 +29,7 @@ impl Workspace {
         let focused = self.active_editor(cx);
         self.open_terminal(target.cwd.clone(), Some(target), place, false, window, cx);
         if let Some(editor) = focused {
-            window.focus(&editor.focus_handle(cx));
+            window.focus(&editor.focus_handle(cx), cx);
         }
     }
 
@@ -182,9 +182,9 @@ impl Workspace {
         let RunMenuParts { entries, actions, buttons } = run_menu(&menu, play);
         // Its submenu goes on the side with room (`context_menu`).
         let (position, corner) = match anchor {
-            RunMenuAnchor::Below(b) => (b.bottom_left() + point(px(0.), px(4.)), gpui::Corner::TopLeft),
-            RunMenuAnchor::Beside(b, false) => (b.top_right() + point(px(6.), px(0.)), gpui::Corner::TopLeft),
-            RunMenuAnchor::Beside(b, true) => (b.origin - point(px(6.), px(0.)), gpui::Corner::TopRight),
+            RunMenuAnchor::Below(b) => (b.bottom_left() + point(px(0.), px(4.)), gpui::Anchor::TopLeft),
+            RunMenuAnchor::Beside(b, false) => (b.top_right() + point(px(6.), px(0.)), gpui::Anchor::TopLeft),
+            RunMenuAnchor::Beside(b, true) => (b.origin - point(px(6.), px(0.)), gpui::Anchor::TopRight),
         };
         self.show_context_menu(entries, actions, position, None, window, cx);
         if let Some(open) = &mut self.context_menu {
@@ -200,7 +200,7 @@ impl Workspace {
             session.update(cx, |s, cx| s.stop(cx));
             return;
         }
-        let running = self.all_terminals(cx).into_iter().filter(|t| t.read(cx).run().is_some_and(|(_, s)| *s == RunState::Running)).last();
+        let running = self.all_terminals(cx).into_iter().rfind(|t| t.read(cx).run().is_some_and(|(_, s)| *s == RunState::Running));
         if let Some(terminal) = running {
             terminal.update(cx, |t, cx| t.interrupt(cx));
         }

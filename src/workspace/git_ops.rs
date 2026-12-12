@@ -185,11 +185,26 @@ impl Workspace {
         self.close_modal(window, cx);
         let title = format!("Merge {rel}");
         let result = file.clone();
-        let Some(handle) = tool_window::open(tool_window::Kind::Merge, title, window, cx, move |window, cx| {
+        let opening = tool_window::open(tool_window::Kind::Merge, title, window, cx, move |window, cx| {
             cx.new(|cx| crate::merge_view::MergeView::new(&result, base, mine, other, window, cx))
-        }) else {
-            return;
-        };
+        });
+        // A window opens on the next turn of the event loop.
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(handle) = opening.await else { return };
+            this.update_in(cx, move |ws, window, cx| ws.merge_window_opened(handle, path, rel, file, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn merge_window_opened(
+        &mut self,
+        handle: WindowHandle<tool_window::ToolWindow<crate::merge_view::MergeView>>,
+        path: PathBuf,
+        rel: String,
+        file: Entity<Editor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(view) = tool_window::view(&handle, cx) else { return };
         let subscription = cx.subscribe_in(&view, window, move |ws, _, event: &crate::merge_view::MergeViewEvent, window, cx| match event {
             crate::merge_view::MergeViewEvent::Close => {
@@ -1057,11 +1072,18 @@ impl Workspace {
             return;
         }
         self.close_modal(window, cx);
-        let Some(handle) = tool_window::open(tool_window::Kind::Push, "Push Commits", window, cx, |window, cx| {
+        let opening = tool_window::open(tool_window::Kind::Push, "Push Commits", window, cx, |window, cx| {
             cx.new(|cx| PushDialog::new(repo, window, cx))
-        }) else {
-            return;
-        };
+        });
+        // A window opens on the next turn of the event loop.
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(handle) = opening.await else { return };
+            this.update_in(cx, move |ws, window, cx| ws.push_window_opened(handle, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn push_window_opened(&mut self, handle: WindowHandle<tool_window::ToolWindow<PushDialog>>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = tool_window::view(&handle, cx) else { return };
         let subscription = cx.subscribe_in(&dialog, window, |ws, _, event: &PushDialogEvent, window, cx| match event {
             PushDialogEvent::Push { force, remote, tags } => {

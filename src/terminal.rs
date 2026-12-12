@@ -38,7 +38,7 @@ use gpui::{
     Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontStyle, FontWeight, GlobalElementId,
     Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, KeyDownEvent, LayoutId, Modifiers, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render,
-    ScrollWheelEvent, ShapedLine, SharedString, Style, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle,
+    ScrollEvent, ShapedLine, SharedString, Style, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle,
     Window, actions, div, fill, font, point, prelude::*, px, relative, size,
 };
 
@@ -627,13 +627,13 @@ impl TerminalView {
             input.update(cx, |e, cx| e.set_text(text.trim(), cx));
         }
         input.update(cx, |e, cx| e.select_all_text(cx));
-        window.focus(&input.focus_handle(cx));
+        window.focus(&input.focus_handle(cx), cx);
         cx.notify();
     }
 
     fn close_search(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.take().is_some() {
-            window.focus(&self.focus_handle);
+            window.focus(&self.focus_handle, cx);
             cx.notify();
         }
     }
@@ -881,7 +881,7 @@ impl TerminalView {
     }
 
     fn update_link(&mut self, position: Point<Pixels>, modifiers: &Modifiers, cx: &mut Context<Self>) {
-        let link = if modifiers.secondary() { self.link_at(position) } else { None };
+        let link = if modifiers.secondary(cx) { self.link_at(position) } else { None };
         if link != self.link {
             self.link = link;
             cx.notify();
@@ -895,9 +895,9 @@ impl TerminalView {
     }
 
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         // ⌘/Ctrl-click opens a link, even in programs that take the mouse.
-        if event.modifiers.secondary()
+        if event.modifiers.secondary(cx)
             && let Some((_, _, link)) = self.link_at(event.position)
         {
             // Focus moves away, so this view won't see ⌘ go up: drop the underline now.
@@ -934,7 +934,7 @@ impl TerminalView {
     /// Programs that take the mouse get the right button; otherwise it opens
     /// the menu, keeping the selection for its Copy.
     fn on_right_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         if self.mouse_reporting(&event.modifiers) {
             self.report_press(2, event);
             return;
@@ -944,8 +944,8 @@ impl TerminalView {
     }
 
     /// The middle button only means something to programs that take the mouse.
-    fn on_middle_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, _: &mut Context<Self>) {
-        window.focus(&self.focus_handle);
+    fn on_middle_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
         if self.mouse_reporting(&event.modifiers) {
             self.report_press(1, event);
         }
@@ -1034,7 +1034,7 @@ impl TerminalView {
         }
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(self.cell.1);
         self.scroll_rest += f32::from(delta.y) / f32::from(self.cell.1);
         let lines = self.scroll_rest.trunc() as i32;
@@ -2222,7 +2222,7 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_mouse_down))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_scroll))
             .child(TerminalElement { view: cx.entity() })
             .children(search)
     }
@@ -2317,14 +2317,6 @@ struct TerminalElement {
     view: Entity<TerminalView>,
 }
 
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TerminalElement {
     type RequestLayoutState = ();
     type PrepaintState = TerminalFrame;
@@ -2403,11 +2395,11 @@ impl Element for TerminalElement {
                 window.paint_quad(cursor);
             }
             for (origin, line) in &frame.lines {
-                line.paint(*origin, frame.line_height, window, cx).ok();
+                line.paint(*origin, frame.line_height, gpui::TextAlign::Left, None, window, cx).ok();
             }
             if let Some(marked) = frame.marked.take() {
                 window.paint_quad(marked.background);
-                marked.line.paint(marked.origin, frame.line_height, window, cx).ok();
+                marked.line.paint(marked.origin, frame.line_height, gpui::TextAlign::Left, None, window, cx).ok();
                 if let Some(caret) = marked.caret {
                     window.paint_quad(caret);
                 }
@@ -2474,12 +2466,12 @@ mod tests {
     }
 
     fn keys(source: &str, mode: TermMode) -> Option<Vec<u8>> {
-        escape_for(&gpui::Keystroke::parse(source).unwrap(), mode, false).map(|c| c.into_owned())
+        escape_for(&gpui::Keystroke::parse_with_os(source, crate::keymap::host_os()).unwrap(), mode, false).map(|c| c.into_owned())
     }
 
     /// A key as the platform reports it: `key_char` is what it types.
     fn typed(source: &str, key_char: &str, option_as_meta: bool) -> Option<Vec<u8>> {
-        let keystroke = gpui::Keystroke { key_char: Some(key_char.into()), ..gpui::Keystroke::parse(source).unwrap() };
+        let keystroke = gpui::Keystroke { key_char: Some(key_char.into()), ..gpui::Keystroke::parse_with_os(source, crate::keymap::host_os()).unwrap() };
         escape_for(&keystroke, TermMode::empty(), option_as_meta).map(|c| c.into_owned())
     }
 
@@ -2514,7 +2506,7 @@ mod tests {
     }
 
     fn keys_with(source: &str, option_as_meta: bool) -> Option<Vec<u8>> {
-        escape_for(&gpui::Keystroke::parse(source).unwrap(), TermMode::empty(), option_as_meta).map(|c| c.into_owned())
+        escape_for(&gpui::Keystroke::parse_with_os(source, crate::keymap::host_os()).unwrap(), TermMode::empty(), option_as_meta).map(|c| c.into_owned())
     }
 
     #[test]
@@ -2725,14 +2717,6 @@ mod tests {
         frame: std::rc::Rc<std::cell::RefCell<Option<TerminalFrame>>>,
     }
 
-    impl IntoElement for Probe {
-        type Element = Self;
-
-        fn into_element(self) -> Self {
-            self
-        }
-    }
-
     impl Element for Probe {
         type RequestLayoutState = ();
         type PrepaintState = ();
@@ -2768,13 +2752,13 @@ mod tests {
         let cx = cx.add_empty_window();
         cx.update(|window, cx| {
             window.activate_window();
-            window.focus(&terminal.focus_handle(cx));
+            window.focus(&terminal.focus_handle(cx), cx);
         });
         (terminal, host, cx)
     }
 
     fn frame(host: &Entity<Host>, cx: &mut gpui::VisualTestContext) -> TerminalFrame {
-        cx.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| gpui::AnyView::from(host.clone()));
+        cx.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| gpui::IntoElement::into_element(gpui::AnyView::from(host.clone())));
         host.update(cx, |h, _| h.frame.borrow_mut().take()).expect("laid out")
     }
 
@@ -2882,7 +2866,7 @@ mod tests {
         terminal.update(cx, |t, _| parse(&mut t.term.lock(), "\x1b[?1004h"));
         cx.run_until_parked();
         // The first render starts listening, and says where focus is.
-        cx.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| gpui::AnyView::from(terminal.clone()));
+        cx.draw(point(px(0.), px(0.)), size(px(800.), px(600.)), |_, _| gpui::IntoElement::into_element(gpui::AnyView::from(terminal.clone())));
         assert_eq!(terminal.read_with(cx, |t, _| sent(t)), "\x1b[I");
         // Another app comes to the front; then another view takes focus.
         cx.deactivate_window();
@@ -2891,7 +2875,7 @@ mod tests {
         cx.run_until_parked();
         // (The test context's draws don't dispatch focus changes: `on_blur` is told by hand.)
         cx.update(|window, cx| {
-            window.blur();
+            window.blur(cx);
             terminal.update(cx, |t, _| t.sync_focus(window));
         });
         assert_eq!(terminal.read_with(cx, |t, _| sent(t)), "\x1b[I\x1b[O\x1b[I\x1b[O");

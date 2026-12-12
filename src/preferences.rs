@@ -12,7 +12,7 @@ pub use window::{Shown, open};
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Corner, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    AnyElement, App, Bounds, ClickEvent, Anchor, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
     IntoElement, Pixels, Render, ScrollHandle, SharedString, Stateful, Subscription, Task, Window,
     anchored, canvas, div, point, prelude::*, px, uniform_list,
 };
@@ -821,7 +821,7 @@ impl EventEmitter<PreferencesEvent> for Preferences {}
 impl Preferences {
     pub fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| Editor::single_line("Search settings", cx));
-        window.focus(&search.focus_handle(cx));
+        window.focus(&search.focus_handle(cx), cx);
         let font_filter = cx.new(|cx| Editor::single_line("Filter fonts", cx));
         let login_shell = std::env::var("SHELL").unwrap_or_else(|_| "login shell".into());
         let shell = cx.new(|cx| Editor::single_line(format!("{login_shell} (login shell)"), cx));
@@ -963,7 +963,7 @@ impl Preferences {
         let page = Page::ALL[ix.clamp(0, Page::ALL.len() as isize - 1) as usize];
         self.show_page(page, window, cx);
         // Keep typing in the search field.
-        window.focus(&self.search.focus_handle(cx));
+        window.focus(&self.search.focus_handle(cx), cx);
     }
 
     fn on_cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
@@ -1285,7 +1285,7 @@ impl Preferences {
             self.menu = Some(menu);
             if matches!(menu, Menu::FontFamily | Menu::TerminalFontFamily) {
                 self.font_filter.update(cx, |e, cx| e.set_text("", cx));
-                window.focus(&self.font_filter.focus_handle(cx));
+                window.focus(&self.font_filter.focus_handle(cx), cx);
                 self.load_fonts(cx);
             }
         }
@@ -1314,7 +1314,7 @@ impl Preferences {
             None => Settings::remove(key),
         };
         self.write(result, cx);
-        window.focus(&self.search.focus_handle(cx));
+        window.focus(&self.search.focus_handle(cx), cx);
     }
 
     // ---- Languages ----------------------------------------------------------------
@@ -1358,7 +1358,7 @@ impl Preferences {
                 let command = if typed.is_empty() { default_command(tool, language) } else { typed };
                 if command.is_empty() {
                     self.pending_custom = Some(tool);
-                    window.focus(&field.focus_handle(cx));
+                    window.focus(&field.focus_handle(cx), cx);
                     cx.notify();
                     return;
                 }
@@ -1406,7 +1406,7 @@ impl Preferences {
     fn new_run_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_run_row(&RunConfiguration::default(), cx);
         if let Some(row) = self.runs.last() {
-            window.focus(&row.name.focus_handle(cx));
+            window.focus(&row.name.focus_handle(cx), cx);
         }
         cx.notify();
     }
@@ -1461,7 +1461,7 @@ impl Render for Preferences {
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
             .on_action(cx.listener(|this, _: &Find, window, cx| {
-                window.focus(&this.search.focus_handle(cx));
+                window.focus(&this.search.focus_handle(cx), cx);
                 this.search.update(cx, |e, cx| e.select_all_text(cx));
             }))
             .flex_row()
@@ -2251,7 +2251,7 @@ impl Preferences {
             let trigger = anchor.get();
             anchored()
                 .position(point(trigger.right(), trigger.bottom() + px(4.)))
-                .anchor(Corner::TopRight)
+                .anchor(Anchor::TopRight)
                 .snap_to_window_with_margin(px(8.))
                 .child(
                     popover(&theme)
@@ -2367,7 +2367,7 @@ impl Preferences {
                         .collect()
                 })
             })
-            .track_scroll(self.fonts_scroll.clone())
+            .track_scroll(&self.fonts_scroll)
             .h(px((count.clamp(1, 8) * 26) as f32))
             .w_full();
             let list = div().relative().child(list).child(crate::ui::list_scrollbar("pref-fonts-scrollbar", &self.fonts_scroll, cx));

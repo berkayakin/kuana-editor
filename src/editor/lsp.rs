@@ -2167,7 +2167,7 @@ impl Editor {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 // The wheel scrolls the popover, not the editor under it.
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 // Reaching the popover keeps it open (and stops another word's
                 // popover from replacing it).
                 .on_mouse_move(cx.listener(|e, _, _, cx| {
@@ -2549,7 +2549,7 @@ mod tests {
         store.update(cx, |s, cx| s.register(&editor, cx));
         let cx = cx.add_empty_window();
         let frame = |cx: &mut gpui::VisualTestContext| {
-            cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(800.), px(600.)), |_, _| gpui::AnyView::from(editor.clone()));
+            cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(800.), px(600.)), |_, _| gpui::IntoElement::into_element(gpui::AnyView::from(editor.clone())));
         };
         let rows = |cx: &mut TestAppContext| {
             editor.read_with(cx, |e, cx| {
@@ -3252,7 +3252,7 @@ while True:
 
         // Hover: both servers' documentation, the main one's first.
         let cx = cx.add_empty_window();
-        cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(800.), px(600.)), |_, _| gpui::AnyView::from(editor.clone()));
+        cx.draw(gpui::point(px(0.), px(0.)), gpui::size(px(800.), px(600.)), |_, _| gpui::IntoElement::into_element(gpui::AnyView::from(editor.clone())));
         cx.update(|window, cx| editor.update(cx, |e, cx| e.show_hover(3..4, window, cx)));
         wait_for(cx, "hover", |cx| editor.read_with(cx, |e, _| e.lsp.hover.is_some()));
         editor.read_with(cx, |e, _| {

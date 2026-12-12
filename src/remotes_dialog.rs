@@ -43,7 +43,7 @@ impl RemotesDialog {
     pub fn new(repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| Editor::single_line("Name", cx));
         let url = cx.new(|cx| Editor::single_line("https://github.com/owner/repo.git", cx));
-        window.focus(&name.focus_handle(cx));
+        window.focus(&name.focus_handle(cx), cx);
         let on_edit = |this: &mut Self, _: Entity<Editor>, _: &EditorEvent, cx: &mut Context<Self>| {
             if this.error.take().is_some() {
                 cx.notify();
@@ -102,7 +102,7 @@ impl RemotesDialog {
             e.set_text(&url, cx);
             e.select_all_text(cx);
         });
-        window.focus(&self.url.focus_handle(cx));
+        window.focus(&self.url.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -111,7 +111,7 @@ impl RemotesDialog {
         self.error = None;
         self.name.update(cx, |e, cx| e.set_text("", cx));
         self.url.update(cx, |e, cx| e.set_text("", cx));
-        window.focus(&self.name.focus_handle(cx));
+        window.focus(&self.name.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -169,7 +169,7 @@ impl RemotesDialog {
 
     fn switch_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = if self.name.focus_handle(cx).is_focused(window) { &self.url } else { &self.name };
-        window.focus(&target.focus_handle(cx));
+        window.focus(&target.focus_handle(cx), cx);
     }
 
     fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {

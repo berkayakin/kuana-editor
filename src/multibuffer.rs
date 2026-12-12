@@ -368,7 +368,7 @@ impl MultiBufferView {
         let Some(next) = (if up { ix.checked_sub(1) } else { Some(ix + 1) }).filter(|&n| n < self.items.len()) else { return };
         self.active = next;
         let editor = self.items[next].editor.clone();
-        window.focus(&editor.focus_handle(cx));
+        window.focus(&editor.focus_handle(cx), cx);
         editor.update(cx, |e, cx| e.enter_excerpt(!up, x, window, cx));
         self.reveal(next, cx);
     }
@@ -566,7 +566,7 @@ impl Render for MultiBufferView {
         if self.focus_handle.is_focused(window)
             && let Some(editor) = self.active_editor()
         {
-            window.focus(&editor.focus_handle(cx));
+            window.focus(&editor.focus_handle(cx), cx);
         }
         // Excerpts added (or split) since the last frame: heard from now on.
         for ix in 0..self.items.len() {

@@ -30,7 +30,7 @@ impl Workspace {
         self.results.update(cx, |p, cx| p.show(title, nodes, Vec::new(), true, cx));
         self.has_results = true;
         self.bottom = Some(BottomPanel::Results);
-        window.focus(&self.results.focus_handle(cx));
+        window.focus(&self.results.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -45,7 +45,7 @@ impl Workspace {
             self.hide_results(window, cx);
         } else {
             self.bottom = Some(BottomPanel::Results);
-            window.focus(&self.results.focus_handle(cx));
+            window.focus(&self.results.focus_handle(cx), cx);
             cx.notify();
         }
     }
@@ -59,7 +59,7 @@ impl Workspace {
                 e.go_to(offset, window, cx);
             });
             if !focus {
-                window.focus(&ws.results.focus_handle(cx));
+                window.focus(&ws.results.focus_handle(cx), cx);
             }
         });
     }

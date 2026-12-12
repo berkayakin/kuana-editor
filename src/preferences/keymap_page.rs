@@ -98,8 +98,8 @@ impl KeymapPage {
         self.defaults_for = base;
     }
 
-    pub fn focus_filter(&self, window: &mut Window, cx: &App) {
-        window.focus(&self.filter.focus_handle(cx));
+    pub fn focus_filter(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.filter.focus_handle(cx), cx);
     }
 
     pub fn set_filter(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -140,7 +140,7 @@ impl KeymapPage {
             self.stop_recording(cx);
             return;
         }
-        let keys = keystroke.unparse();
+        let keys = keystroke.unparse(crate::keymap::host_os());
         self.change(ix, ShortcutChange::Set(keys.clone()), window, cx);
         // Point out other actions the keys now collide with.
         let others: Vec<&'static str> = self
@@ -198,7 +198,7 @@ impl Render for KeymapPage {
             let mut labels: Vec<String> = Vec::new();
             let mut current_keys: Vec<String> = Vec::new();
             for binding in &bindings {
-                let label = binding.keystrokes().iter().map(|k| shortcut_label(&k.to_string())).collect::<Vec<_>>().join(" ");
+                let label = binding.keystrokes().iter().map(|k| shortcut_label(&k.unparse(crate::keymap::host_os()))).collect::<Vec<_>>().join(" ");
                 if !labels.contains(&label) {
                     labels.push(label);
                 }

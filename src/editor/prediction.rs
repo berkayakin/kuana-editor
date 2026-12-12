@@ -377,6 +377,10 @@ mod tests {
     #[gpui::test]
     fn your_own_model_suggests_at_the_caret(cx: &mut TestAppContext) {
         use crate::ai::stream::test_server;
+
+        // Replies come from a real thread (a local server or agent process).
+        cx.executor().allow_parking();
+
         crate::trust::set_trust_all(true);
         let chunk = |v: Value| format!("data: {v}\n\n");
         let body = [chunk(json!({ "choices": [{ "delta": { "content": "a + b);" }, "finish_reason": "stop" }] })), "data: [DONE]\n\n".to_string()].concat();

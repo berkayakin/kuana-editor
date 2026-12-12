@@ -960,8 +960,22 @@ fn font_lookup(cx: &App) -> impl Fn(&str) -> bool + '_ {
     let listed = (!cfg!(target_os = "macos")).then(|| cx.text_system().all_font_names());
     move |name: &str| match &listed {
         Some(names) => names.iter().any(|f| f == name),
-        None => cx.text_system().has_font(name),
+        None => has_font(cx.text_system(), name),
     }
+}
+
+/// Whether a font family loads, found by name (GPUI has no such lookup). GPUI resolves a family it
+/// lacks to one of its fallbacks, so it's found if the font GPUI resolved it to is that family's.
+/// GPUI remembers a family it lacks until fonts are added; a miss is forgotten here (adding no
+/// fonts clears that cache), so a font installed while Kuana runs is found on the next settings change.
+fn has_font(text_system: &gpui::TextSystem, family: &str) -> bool {
+    let wanted = gpui::font(family.to_string());
+    let id = text_system.resolve_font(&wanted);
+    let found = text_system.get_font_for_id(id).is_some_and(|font| font.family == wanted.family);
+    if !found {
+        text_system.add_fonts(Vec::new()).ok();
+    }
+    found
 }
 
 impl Global for DefaultFonts {}

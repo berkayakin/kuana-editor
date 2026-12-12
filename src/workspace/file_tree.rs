@@ -295,7 +295,7 @@ impl Workspace {
             target,
             git_target: None,
             app_menu: None,
-            corner: gpui::Corner::TopLeft,
+            corner: gpui::Anchor::TopLeft,
             _subscription: subscription,
         });
         cx.notify();

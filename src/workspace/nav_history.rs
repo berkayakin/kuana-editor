@@ -79,7 +79,7 @@ impl Workspace {
                 if let Some(editor) = editor {
                     let offset = Self::offset_now(&place, editor, cx);
                     editor.update(cx, |e, cx| e.go_to(offset, window, cx));
-                    window.focus(&editor.focus_handle(cx));
+                    window.focus(&editor.focus_handle(cx), cx);
                 }
                 if let Some(here) = here {
                     ws.nav.passed(back, here);

@@ -72,7 +72,7 @@ impl Workspace {
         }
         self.bottom = Some(BottomPanel::GitLog);
         self.git_log.update(cx, |l, cx| l.reload(cx));
-        self.git_log.read(cx).focus_filter(window, cx);
+        self.git_log.update(cx, |l, cx| l.focus_filter(window, cx));
     }
 
     pub(super) fn render_git_log_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -102,7 +102,7 @@ impl Workspace {
         }
         // Keep the editor focused, as it was before quitting.
         if let Some(editor) = focused {
-            window.focus(&editor.focus_handle(cx));
+            window.focus(&editor.focus_handle(cx), cx);
         }
     }
 
@@ -133,7 +133,7 @@ impl Workspace {
 
     pub(super) fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(terminal) = self.active_terminal(cx) {
-            window.focus(&terminal.focus_handle(cx));
+            window.focus(&terminal.focus_handle(cx), cx);
         }
     }
 

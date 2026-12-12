@@ -248,7 +248,7 @@ impl DebugSession {
                     Self::build_in_console(&this, cx, &task.cwd, vec![step], task.env.clone(), &build).await?;
                 }
                 let user_path = cx.update(|cx| crate::settings::Settings::get(cx).dap.get(plan.adapter()).and_then(|d| d.binary.clone()));
-                plan.finish(user_path.ok().flatten().as_deref()).await?
+                plan.finish(user_path.as_deref()).await?
             }
             None => {
                 let (cwd2, spec2) = (cwd.clone(), spec.clone());

@@ -50,9 +50,12 @@ pub fn open(cx: &mut App) {
         crate::window_frame::opened(window, cx);
         cx.new(|cx| AboutWindow::new(window, cx))
     });
-    if let Err(err) = opened {
-        eprintln!("couldn't open the About window: {err}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(err) = opened.await {
+            eprintln!("couldn't open the About window: {err}");
+        }
+    })
+    .detach();
 }
 
 pub struct AboutWindow {
@@ -64,7 +67,7 @@ pub struct AboutWindow {
 impl AboutWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         Self { focus_handle, copied: None }
     }
 

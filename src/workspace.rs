@@ -776,7 +776,7 @@ struct OpenContextMenu {
     app_menu: Option<usize>,
     /// The menu's corner at `position`: top left, unless it opens leftward
     /// (the run widget's beside an activity bar on the window's right).
-    corner: gpui::Corner,
+    corner: gpui::Anchor,
     _subscription: Subscription,
 }
 
@@ -1179,7 +1179,7 @@ impl Workspace {
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         // Its Push and Merge windows go with it.
         cx.on_release(|ws: &mut Self, cx| {
             ws.close_tool_windows(cx);
@@ -1217,7 +1217,7 @@ impl Workspace {
                 let mode = if focus { TabMode::Keep } else { TabMode::Preview };
                 ws.open_from_tree(path.clone(), mode, window, cx, move |ws, _, window, cx| {
                     if !focus && ws.active_item(cx).is_some_and(|item| item.focus_handle(cx).is_focused(window)) {
-                        window.focus(&ws.tree.focus_handle(cx));
+                        window.focus(&ws.tree.focus_handle(cx), cx);
                     }
                 });
             }
@@ -1647,12 +1647,12 @@ impl Workspace {
 
     fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((onboarding, _)) = &self.onboarding {
-            window.focus(&onboarding.focus_handle(cx));
+            window.focus(&onboarding.focus_handle(cx), cx);
             return;
         }
         match self.active_item(cx) {
-            Some(item) => window.focus(&item.focus_handle(cx)),
-            None => window.focus(&self.focus_handle),
+            Some(item) => window.focus(&item.focus_handle(cx), cx),
+            None => window.focus(&self.focus_handle, cx),
         }
     }
 
@@ -1950,7 +1950,7 @@ impl Workspace {
             pane.update(cx, |p, cx| p.set_active(ix, cx));
             // A restored tab reads its file when first shown.
             self.load_item(&item, cx);
-            window.focus(&item.focus_handle(cx));
+            window.focus(&item.focus_handle(cx), cx);
             // A preview or diff is of a file (opened already for a preview).
             if let Some(path) = item.path(cx).filter(|_| item.is_file()) {
                 self.recent.retain(|p| p != &path);
@@ -2012,7 +2012,7 @@ impl Workspace {
                 if pane.read(cx).is_empty() {
                     // Nothing to focus: the workspace takes the keyboard, so
                     // it doesn't stay in the pane left.
-                    window.focus(&self.focus_handle);
+                    window.focus(&self.focus_handle, cx);
                     cx.notify();
                 } else {
                     let ix = pane.read(cx).active_ix();
@@ -2081,13 +2081,13 @@ impl Workspace {
 /// notifies, so a caret blink or terminal output doesn't lay out the whole
 /// window again. It fills its parent. State it draws must reach it through
 /// its own `cx.notify()`; focus changes and theme switches refresh the window.
-fn cached<V: Render>(view: &Entity<V>) -> AnyView {
+fn cached<V: Render>(view: &Entity<V>) -> AnyElement {
     cached_view(AnyView::from(view.clone()))
 }
 
 /// [`cached`] for a view of any kind (a pane's tab).
-fn cached_view(view: AnyView) -> AnyView {
-    view.cached(StyleRefinement::default().size_full())
+fn cached_view(view: AnyView) -> AnyElement {
+    view.cached(StyleRefinement::default().size_full()).into_any_element()
 }
 
 fn plural(n: usize) -> &'static str {

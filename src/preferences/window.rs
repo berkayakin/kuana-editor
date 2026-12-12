@@ -70,13 +70,16 @@ pub fn open(page: Option<Page>, cx: &mut App) {
         window_decorations: crate::window_frame::decorations(),
         ..Default::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         crate::window_frame::opened(window, cx);
         cx.new(|cx| PreferencesWindow::new(page, window, cx))
     });
-    if let Err(err) = opened {
-        eprintln!("couldn't open Preferences: {err}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(err) = opened.await {
+            eprintln!("couldn't open Preferences: {err}");
+        }
+    })
+    .detach();
 }
 
 pub struct PreferencesWindow {

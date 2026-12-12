@@ -67,7 +67,7 @@ impl Workspace {
         self.results.update(cx, |p, cx| p.show_kind(TODO_TAB, title, nodes, buttons, cx));
         self.has_results = true;
         self.bottom = Some(BottomPanel::Results);
-        window.focus(&self.results.focus_handle(cx));
+        window.focus(&self.results.focus_handle(cx), cx);
         cx.notify();
     }
 

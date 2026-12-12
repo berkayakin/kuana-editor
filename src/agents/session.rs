@@ -1357,6 +1357,9 @@ mod tests {
         use crate::ai::stream::test_server;
         use gpui::AppContext as _;
 
+        // Replies come from a real thread (a local server or agent process).
+        cx.executor().allow_parking();
+
         let dir = std::env::temp_dir().join(format!("kuana-session-turn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1519,6 +1522,9 @@ mod tests {
         use crate::ai::stream::test_server;
         use gpui::AppContext as _;
 
+        // Replies come from a real thread (a local server or agent process).
+        cx.executor().allow_parking();
+
         // An MCP server in `sh`: canned answers, in the order the client asks.
         let script = r#"read l; echo '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"t"}}}'
 read l; read l; echo '{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"forecast","description":"The weather","inputSchema":{"type":"object"}}]}}'
@@ -1585,6 +1591,9 @@ read l"#;
     fn retry_and_edit_go_back_in_the_conversation(cx: &mut gpui::TestAppContext) {
         use crate::ai::stream::test_server;
         use gpui::AppContext as _;
+
+        // Replies come from a real thread (a local server or agent process).
+        cx.executor().allow_parking();
 
         let answer = |text: &str| {
             [

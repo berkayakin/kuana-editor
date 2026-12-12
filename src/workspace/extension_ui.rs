@@ -344,7 +344,7 @@ impl Workspace {
                 self.has_results = true;
                 self.bottom = Some(BottomPanel::Results);
                 if new {
-                    window.focus(&self.results.focus_handle(cx));
+                    window.focus(&self.results.focus_handle(cx), cx);
                 }
                 cx.notify();
             }
@@ -852,7 +852,7 @@ impl Workspace {
             self.focus_active(window, cx);
         } else if let Some(view) = self.extension_view(slot, window, cx) {
             self.set_view_shown(mode, true);
-            window.focus(&view.focus_handle(cx));
+            window.focus(&view.focus_handle(cx), cx);
         }
         self.save_state(cx);
         cx.notify();

@@ -284,7 +284,7 @@ impl Workspace {
                 }
             });
             if focus {
-                window.focus(&editor.focus_handle(cx));
+                window.focus(&editor.focus_handle(cx), cx);
             }
         });
         Ok(vec![format!("Opened file: {}", self.agent_map().to_agent(&path).display())])

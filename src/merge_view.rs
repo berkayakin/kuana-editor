@@ -101,7 +101,7 @@ impl MergeView {
         let right = side(&theirs, cx);
         let result = cx.new(|cx| Editor::view_of(file, cx));
         marked(&result, cx);
-        window.focus(&result.focus_handle(cx));
+        window.focus(&result.focus_handle(cx), cx);
         let editors = [left, result, right];
         let subscriptions = editors.iter().enumerate().map(|(i, e)| cx.observe(e, move |this, _, cx| this.scrolled(i, cx))).collect();
         Self { editors, sides: [yours, theirs], maps: None, tops: [None; 3], expected: [None; 3], ai: None, ai_note: None, _subscriptions: subscriptions }
@@ -440,6 +440,9 @@ mod tests {
     fn conflicts_resolve_with_ai(cx: &mut gpui::TestAppContext) {
         use crate::ai::stream::test_server;
         use serde_json::json;
+
+        // Replies come from a real thread (a local server or agent process).
+        cx.executor().allow_parking();
 
         let chunk = |v: serde_json::Value| format!("data: {v}\n\n");
         let answer = [chunk(json!({ "choices": [{ "delta": { "content": "```\nx = 3\n```" }, "finish_reason": "stop" }] })), "data: [DONE]\n\n".to_string()].concat();

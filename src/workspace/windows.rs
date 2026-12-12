@@ -4,21 +4,20 @@ use super::*;
 
 // ---- Windows ------------------------------------------------------------------------
 
-/// Opens a Kuana window and runs `setup` on its workspace. With `near` (the
-/// bounds of the window it was opened from) it's cascaded a little down and
-/// to the right so it doesn't cover that window exactly.
 /// Where modals start: a little below the title bar, lower in tall windows.
 pub(super) fn modal_top(window: &Window) -> Pixels {
     (window.viewport_size().height * 0.12).max(px(TITLEBAR_HEIGHT + 12.))
 }
 
-
-
+/// Opens a Kuana window and runs `setup` on its workspace. With `near` (the
+/// bounds of the window it was opened from) it's cascaded a little down and
+/// to the right so it doesn't cover that window exactly. The window opens on the
+/// next turn of the event loop, when the task finishes (None if it couldn't).
 pub fn open_window(
     near: Option<Bounds<Pixels>>,
     cx: &mut App,
     setup: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
-) -> Option<WindowHandle<Workspace>> {
+) -> Task<Option<WindowHandle<Workspace>>> {
     let (bounds, display_id) = match near {
         Some(b) => (WindowBounds::Windowed(Bounds { origin: b.origin + point(px(28.), px(28.)), size: b.size }), None),
         None => saved_placement(cx)
@@ -42,23 +41,26 @@ pub fn open_window(
         window_decorations: crate::window_frame::decorations(),
         ..Default::default()
     };
-    let window = match cx.open_window(options, |window, cx| {
+    let opened = cx.open_window(options, |window, cx| {
         crate::window_frame::opened(window, cx);
         cx.new(|cx| Workspace::new(window, cx))
-    }) {
-        Ok(window) => window,
-        Err(err) => {
-            eprintln!("couldn't open a window: {err}");
-            return None;
-        }
-    };
-    window
-        .update(cx, |ws, window, cx| {
-            setup(ws, window, cx);
-            ws.window_ready(window, cx);
-        })
-        .ok();
-    Some(window)
+    });
+    cx.spawn(async move |cx| {
+        let window = match opened.await {
+            Ok(window) => window,
+            Err(err) => {
+                eprintln!("couldn't open a window: {err}");
+                return None;
+            }
+        };
+        window
+            .update(cx, |ws, window, cx| {
+                setup(ws, window, cx);
+                ws.window_ready(window, cx);
+            })
+            .ok();
+        Some(window)
+    })
 }
 
 

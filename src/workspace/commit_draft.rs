@@ -61,9 +61,7 @@ impl Workspace {
                 if shown.elapsed() >= FOLLOW_EVERY && !reply.trim().is_empty() {
                     shown = std::time::Instant::now();
                     let text = crate::ai::tasks::commit_text(&reply);
-                    if panel.update(cx, |p, cx| p.set_message(&text, cx)).is_err() {
-                        return;
-                    }
+                    panel.update(cx, |p, cx| p.set_message(&text, cx));
                 }
             }
             let message = crate::ai::tasks::commit_text(&reply);

@@ -80,7 +80,7 @@ impl FindBar {
             self.query.update(cx, |q, cx| q.set_text(&text, cx));
         }
         self.query.update(cx, |q, cx| q.select_all_text(cx));
-        window.focus(&self.query.focus_handle(cx));
+        window.focus(&self.query.focus_handle(cx), cx);
         self.update_matches(false, cx);
     }
 
@@ -318,7 +318,7 @@ impl FindBar {
             &self.query
         };
         to.update(cx, |e, cx| e.select_all_text(cx));
-        window.focus(&to.focus_handle(cx));
+        window.focus(&to.focus_handle(cx), cx);
     }
 }
 

@@ -274,7 +274,7 @@ impl Workspace {
                     .row_hover(theme.hover)
                     .when(missing, |el| el.opacity(0.55))
                     .on_click(cx.listener(move |ws, ev: &ClickEvent, window, cx| {
-                        ws.open_recent_project(open.clone(), ev.modifiers().secondary(), window, cx)
+                        ws.open_recent_project(open.clone(), ev.modifiers().secondary(cx), window, cx)
                     }))
                     .child(
                         div()

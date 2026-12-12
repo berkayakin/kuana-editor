@@ -569,7 +569,7 @@ impl SessionView {
             e.set_text(&text, cx);
             e.select_range(text.len()..text.len(), cx);
         });
-        window.focus(&self.composer.focus_handle(cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -597,7 +597,7 @@ impl SessionView {
             view.update(cx, |v, cx| v.add_context(ContextItem::File { path, text }, cx)).ok();
         })
         .detach();
-        window.focus(&self.composer.focus_handle(cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
     }
 
     /// Files and folders dropped on the session, read (`attachment`): text
@@ -629,7 +629,7 @@ impl SessionView {
                 e.insert_text(&format!("{lead}{} ", named.join(" ")), cx);
             });
         }
-        window.focus(&self.composer.focus_handle(cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -718,7 +718,7 @@ impl SessionView {
 
     /// Whether the transcript is scrolled up from its end (more than a line).
     fn scrolled_up(&self) -> bool {
-        let below = self.list.max_offset_for_scrollbar().height + self.list.scroll_px_offset_for_scrollbar().y;
+        let below = self.list.max_offset_for_scrollbar().y + self.list.scroll_px_offset_for_scrollbar().y;
         below > px(24.)
     }
 
@@ -830,7 +830,7 @@ impl SessionView {
             let end = text.len();
             e.select_range(end..end, cx);
         });
-        window.focus(&self.composer.focus_handle(cx));
+        window.focus(&self.composer.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -863,7 +863,7 @@ impl SessionView {
         }
         // What's on screen stays put, so what opens grows downward, as on a
         // page (a list following its end would grow it upward instead).
-        if !self.scrolled_up() && self.list.max_offset_for_scrollbar().height > px(0.) {
+        if !self.scrolled_up() && self.list.max_offset_for_scrollbar().y > px(0.) {
             self.list.scroll_by(-self.list.viewport_bounds().size.height);
         }
         let count = self.list.item_count();
@@ -1527,7 +1527,7 @@ impl SessionView {
                             .hover_fill(Hsla::from(theme.background).alpha(0.), theme.hover)
                             .on_click(cx.listener(move |v, _, window, cx| {
                                 v.composer.update(cx, |e, cx| e.set_text(prompt, cx));
-                                window.focus(&v.composer.focus_handle(cx));
+                                window.focus(&v.composer.focus_handle(cx), cx);
                             }))
                     }))),
             );
@@ -1544,7 +1544,7 @@ impl SessionView {
         crate::ui::panel_header()
             .px_3()
             .child(icon_el(Icon::Sparkle, px(14.), theme.accent.into()))
-            .child(crate::ui::one_line(div().min_w_0().flex_shrink()).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(session.title.clone()))
+            .child(crate::ui::one_line(div().min_w_0().flex_shrink(1.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(session.title.clone()))
             .child(div().flex_shrink_0().text_size(px(12.)).text_color(theme.text_dim).child(session.agent_name.clone()))
             .child(div().flex_1())
             .when_some(usage, |el, pct| {
@@ -2257,7 +2257,7 @@ fn composer_pill(id: &'static str, icon: Option<Icon>, label: String, theme: &Th
         .px_2()
         .min_w_0()
         .flex()
-        .flex_shrink()
+        .flex_shrink(1.)
         .items_center()
         .gap_1()
         .rounded(px(12.))

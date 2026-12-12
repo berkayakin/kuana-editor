@@ -53,7 +53,7 @@ impl CloneDialog {
                 e.select_range(0..text.len(), cx);
             });
         }
-        window.focus(&url.focus_handle(cx));
+        window.focus(&url.focus_handle(cx), cx);
         // Clear a stale error as soon as either field changes.
         let on_edit = |this: &mut Self, _: Entity<Editor>, _: &EditorEvent, cx: &mut Context<Self>| {
             this.error = None;
@@ -175,7 +175,7 @@ impl CloneDialog {
             {
                 this.update_in(cx, |this, window, cx| {
                     set_field(&this.folder, &display_path(&path), cx);
-                    window.focus(&this.url.focus_handle(cx));
+                    window.focus(&this.url.focus_handle(cx), cx);
                 })
                 .ok();
             }
@@ -202,7 +202,7 @@ impl CloneDialog {
 
     fn switch_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = if self.url.focus_handle(cx).is_focused(window) { &self.folder } else { &self.url };
-        window.focus(&target.focus_handle(cx));
+        window.focus(&target.focus_handle(cx), cx);
     }
 }
 

@@ -50,7 +50,7 @@ impl MnemonicDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         Self { title: title.into(), current, used, bookmarked, focus_handle }
     }
 

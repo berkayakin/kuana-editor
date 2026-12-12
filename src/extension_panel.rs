@@ -104,7 +104,7 @@ impl ExtensionPanels {
         // At the end (or not scrolled at all yet): it follows the output.
         let follows = ix == self.active && {
             let handle = self.scroll.0.borrow().base_handle.clone();
-            handle.max_offset().height + handle.offset().y <= px(20.)
+            handle.max_offset().y + handle.offset().y <= px(20.)
         };
         text.extend(lines.into_iter().map(SharedString::from));
         if text.len() > MAX_LINES {
@@ -218,7 +218,7 @@ impl Render for ExtensionPanels {
                                     .collect()
                             }),
                         )
-                        .track_scroll(self.scroll.clone())
+                        .track_scroll(&self.scroll)
                         .size_full()
                         .py_1(),
                     )

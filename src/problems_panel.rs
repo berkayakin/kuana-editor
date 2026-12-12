@@ -239,7 +239,7 @@ impl Render for ProblemsPanel {
                     rows
                 }),
             )
-            .track_scroll(self.scroll.clone())
+            .track_scroll(&self.scroll)
             .size_full()
             .py_1()
             .into_any_element()

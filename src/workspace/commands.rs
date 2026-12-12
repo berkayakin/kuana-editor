@@ -56,7 +56,7 @@ impl Workspace {
     }
 
     pub(super) fn new_window(&mut self, _: &NewWindow, window: &mut Window, cx: &mut Context<Self>) {
-        open_window(Some(window.bounds()), cx, |_, _, _| {});
+        open_window(Some(window.bounds()), cx, |_, _, _| {}).detach();
     }
 
     pub(super) fn minimize_window(&mut self, _: &MinimizeWindow, window: &mut Window, _: &mut Context<Self>) {
@@ -111,7 +111,7 @@ impl Workspace {
             OpenIn::ThisWindow => self.replace_project(path, window, cx),
             OpenIn::AddToProject => self.add_folders(vec![path], window, cx),
             OpenIn::NewWindow | OpenIn::Auto => {
-                open_window(Some(window.bounds()), cx, move |ws, window, cx| ws.set_root(path, window, cx));
+                open_window(Some(window.bounds()), cx, move |ws, window, cx| ws.set_root(path, window, cx)).detach();
             }
         }
     }
@@ -203,7 +203,7 @@ impl Workspace {
         }
         self.git = self.primary_git.clone();
         self.git.update(cx, |g, cx| g.close(cx));
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 

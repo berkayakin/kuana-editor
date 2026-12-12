@@ -23,7 +23,7 @@ conventions the code follows.
 
 ## Building
 
-You need Rust 1.94 or newer and `cmake` (for wasmtime): `brew install cmake` on macOS. On Linux,
+You need Rust 1.100 or newer and `cmake` (for wasmtime): `brew install cmake` on macOS. On Linux,
 install GPUI's dependencies (the list is in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ```bash

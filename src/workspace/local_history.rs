@@ -40,7 +40,7 @@ impl Workspace {
                 ws.results.update(cx, |p, cx| p.show(format!("Local History of {name}").into(), nodes, Vec::new(), false, cx));
                 ws.has_results = true;
                 ws.bottom = Some(BottomPanel::Results);
-                window.focus(&ws.results.focus_handle(cx));
+                window.focus(&ws.results.focus_handle(cx), cx);
                 cx.notify();
             })
             .ok();
@@ -58,8 +58,8 @@ impl Workspace {
         let label = format!("{} · {}", when(version.time), version.kind.label());
         let diff = self.show_diff(crate::diff_view::DiffSource::History { path, label, text: text.into() }, window, cx);
         match diff {
-            Some(diff) if focus => window.focus(&diff.focus_handle(cx)),
-            _ => window.focus(&self.results.focus_handle(cx)),
+            Some(diff) if focus => window.focus(&diff.focus_handle(cx), cx),
+            _ => window.focus(&self.results.focus_handle(cx), cx),
         }
     }
 

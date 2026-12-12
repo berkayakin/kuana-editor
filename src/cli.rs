@@ -21,16 +21,17 @@ pub fn paths_from_urls(urls: &[String]) -> Vec<PathBuf> {
 /// to open Kuana in one from there: the Dock icon's menu on macOS (also while
 /// Kuana isn't running; a click comes back as an open-file event) and the
 /// taskbar's jump list on Windows (a click starts `kuana <folder>`). Linux
-/// desktops have no such list. `projects` are the ones that exist. Returns
+/// desktops have no such list. `projects` are the ones that exist. Finds
 /// the folders the user removed from the jump list, for Kuana's list to drop
 /// too.
-pub fn show_recent_projects(projects: &[PathBuf], cx: &mut gpui::App) -> Vec<PathBuf> {
+pub fn show_recent_projects(projects: &[PathBuf], cx: &mut gpui::App) -> gpui::Task<Vec<PathBuf>> {
     let projects = projects.to_vec();
     // Not from tests: the Dock's list is the user's.
     #[cfg(all(target_os = "macos", not(test)))]
     show_in_dock(projects.clone(), cx);
     let entries = projects.into_iter().map(|p| std::iter::once(p).collect()).collect();
-    cx.update_jump_list(Vec::new(), entries).into_iter().flatten().collect()
+    let removed = cx.update_jump_list(Vec::new(), entries);
+    cx.spawn(async move |_| removed.await.into_iter().flatten().collect())
 }
 
 /// Replaces the system's recent items for Kuana, which the Dock lists.
@@ -51,7 +52,7 @@ fn show_in_dock(projects: Vec<PathBuf>, cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
         if SHOWN.load(Ordering::Relaxed) == shown {
-            cx.update(|cx| add_to_dock(&projects, cx)).ok();
+            cx.update(|cx| add_to_dock(&projects, cx));
         }
     })
     .detach();

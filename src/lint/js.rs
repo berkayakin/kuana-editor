@@ -181,18 +181,13 @@ pub fn lint(source: &str, base: usize, context: Context, dialect: Dialect) -> Ve
             }
             // TypeScript reports undefined names itself, and ambient globals
             // often come from `.d.ts` files this single-file pass can't see.
-            AstKind::IdentifierReference(ident) if !typescript => {
-                if semantic.is_unresolved_reference(node.id())
+            AstKind::IdentifierReference(ident)
+                if !typescript
+                    && semantic.is_unresolved_reference(node.id())
                     && !is_known_global(&ident.name)
-                    && !matches!(nodes.parent_kind(node.id()), AstKind::UnaryExpression(u) if u.operator == UnaryOperator::Typeof)
-                {
-                    push(
-                        ident.span,
-                        Severity::Warning,
-                        format!("'{}' is not defined", ident.name),
-                        "no-undef",
-                    );
-                }
+                    && !matches!(nodes.parent_kind(node.id()), AstKind::UnaryExpression(u) if u.operator == UnaryOperator::Typeof) =>
+            {
+                push(ident.span, Severity::Warning, format!("'{}' is not defined", ident.name), "no-undef");
             }
             _ => {}
         }

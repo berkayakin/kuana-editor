@@ -63,9 +63,12 @@ pub fn open(config: Option<ConnectionConfig>, ask_password: Option<String>, disp
             ConnectionWindow { dialog, _subscription: subscription }
         })
     });
-    if let Err(err) = opened {
-        eprintln!("couldn't open the connection window: {err}");
-    }
+    cx.spawn(async move |_| {
+        if let Err(err) = opened.await {
+            eprintln!("couldn't open the connection window: {err}");
+        }
+    })
+    .detach();
 }
 
 /// The window around the dialog.
@@ -185,13 +188,12 @@ impl ConnectionDialog {
                             e.set_text(&saved, cx);
                             e.select_range(saved.len()..saved.len(), cx);
                         }
-                    })
-                    .ok();
+                    });
             })
             .detach();
         }
         let focus = if ask_password.is_some() { &password } else { &name };
-        window.focus(&focus.focus_handle(cx));
+        window.focus(&focus.focus_handle(cx), cx);
         let on_edit = |this: &mut Self, _: Entity<Editor>, _: &EditorEvent, cx: &mut Context<Self>| {
             this.error = None;
             if matches!(this.test, Some(Test::Passed(_)) | Some(Test::Failed(_))) {
@@ -257,7 +259,7 @@ impl ConnectionDialog {
         self.test = None;
         self.show_kind(cx);
         let first = if kind == DbKind::Sqlite { &self.file } else { &self.host };
-        window.focus(&first.focus_handle(cx));
+        window.focus(&first.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -385,7 +387,7 @@ impl ConnectionDialog {
                         e.set_text(&shown, cx);
                         e.select_range(shown.len()..shown.len(), cx);
                     });
-                    window.focus(&this.file.focus_handle(cx));
+                    window.focus(&this.file.focus_handle(cx), cx);
                 })
                 .ok();
             }
@@ -414,7 +416,7 @@ impl ConnectionDialog {
         let fields = self.fields();
         let at = fields.iter().position(|f| f.focus_handle(cx).is_focused(window)).unwrap_or(0);
         let next = if back { (at + fields.len() - 1) % fields.len() } else { (at + 1) % fields.len() };
-        window.focus(&fields[next].focus_handle(cx));
+        window.focus(&fields[next].focus_handle(cx), cx);
     }
 
     fn on_tab(&mut self, _: &Indent, window: &mut Window, cx: &mut Context<Self>) {
@@ -597,7 +599,7 @@ impl Render for ConnectionDialog {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.advanced = !this.advanced;
                                 let field = if this.advanced { &this.connect_string } else { &this.host };
-                                window.focus(&field.focus_handle(cx));
+                                window.focus(&field.focus_handle(cx), cx);
                                 cx.notify();
                             })),
                     )

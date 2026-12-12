@@ -771,7 +771,7 @@ impl ResultsPanel {
                 // Opens or closes without going to the node's place.
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.select(ix, None, window, cx);
                     this.expand(ix, !expanded, cx);
                 }))
@@ -859,7 +859,7 @@ impl ResultsPanel {
                 )
             })
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 let Some(tab) = this.tabs.get(this.active) else { return };
                 let (opens, expanded) = {
                     let node = tab.node(&tab.rows[ix].path);
@@ -1000,7 +1000,7 @@ impl Render for ResultsPanel {
                     range.filter(|&ix| ix < tab.rows.len()).map(|ix| this.render_row(tab, ix, focused, cx)).collect()
                 }),
             )
-            .track_scroll(self.scroll.clone())
+            .track_scroll(&self.scroll)
             .size_full()
             .py_1()
             .into_any_element()

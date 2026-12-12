@@ -254,7 +254,7 @@ impl GitPanel {
             cx.spawn(async move |_, cx| {
                 let text = cx.background_executor().spawn(async move { git::merge_message(&repo) }).await;
                 if let Some(text) = text {
-                    message.update(cx, |m, cx| m.set_text(&text, cx)).ok();
+                    message.update(cx, |m, cx| m.set_text(&text, cx));
                 }
             })
             .detach();
@@ -322,8 +322,8 @@ impl GitPanel {
         cx.emit(GitPanelEvent::DraftMessage { all: commits_all(&self.status, &self.include, self.amend), untracked, notes: self.message_text(cx) });
     }
 
-    pub fn focus_message(&self, window: &mut Window, cx: &App) {
-        window.focus(&self.message.focus_handle(cx));
+    pub fn focus_message(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.message.focus_handle(cx), cx);
     }
 
     fn message_text(&self, cx: &App) -> String {
@@ -399,7 +399,7 @@ impl GitPanel {
                     .spawn(async move { git::last_commit_message(&repo) })
                     .await;
                 if let Some(text) = text {
-                    message.update(cx, |m, cx| m.set_text(&text, cx)).ok();
+                    message.update(cx, |m, cx| m.set_text(&text, cx));
                 }
             })
             .detach();
@@ -1031,7 +1031,7 @@ impl Render for GitPanel {
                         .collect()
                 }),
             )
-            .track_scroll(self.scroll.clone())
+            .track_scroll(&self.scroll)
             .flex_1()
             .min_h_0()
             .pb_2()

@@ -45,7 +45,7 @@ impl ThemePicker {
         // Pick up themes added or edited since the last scan.
         theme::reload_themes(cx);
         let query = cx.new(|cx| Editor::single_line("Select theme", cx));
-        window.focus(&query.focus_handle(cx));
+        window.focus(&query.focus_handle(cx), cx);
         let subscription = cx.subscribe(&query, |this, _, _: &EditorEvent, cx| this.update_rows(cx));
         let mut this = Self {
             query,
@@ -279,7 +279,7 @@ impl Render for ThemePicker {
                     .collect()
             })
         })
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px((self.rows.len().clamp(1, 12) * 32) as f32))
         .w_full();
         // Padding goes on a wrapper: GPUI's scroll-to-item counts a list's own

@@ -588,7 +588,7 @@ mod tests {
         });
         cx.update(|window, cx| {
             window.activate_window();
-            window.focus(&editor.focus_handle(cx));
+            window.focus(&editor.focus_handle(cx), cx);
         });
         let store = cx.update(|_, cx| store(cx).expect("made by init"));
         store.update(cx, |s, cx| s.begin(&editor, Source::File("/dev/null".into()), Task::ready(()), Vec::new(), cx));

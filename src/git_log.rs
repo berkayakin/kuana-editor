@@ -191,8 +191,8 @@ impl GitLog {
         }
     }
 
-    pub fn focus_filter(&self, window: &mut Window, cx: &App) {
-        window.focus(&self.filter.focus_handle(cx));
+    pub fn focus_filter(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.filter.focus_handle(cx), cx);
     }
 
     /// Re-reads the log (after commits, fetches and checkouts), keeping the
@@ -548,13 +548,13 @@ impl Render for GitLog {
                                     .when(is_selected, |el| el.bg(theme.accent_soft))
                                     .row_hover(theme.hover)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                        window.focus(&this.focus_handle);
+                                        window.focus(&this.focus_handle, cx);
                                         this.select(ix, cx);
                                     }))
                                     .on_mouse_down(
                                         gpui::MouseButton::Right,
                                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                                            window.focus(&this.focus_handle);
+                                            window.focus(&this.focus_handle, cx);
                                             this.select(ix, cx);
                                             let Some(entry) = this.entries.get(ix).cloned() else { return };
                                             cx.emit(GitLogEvent::Menu { entry, position: event.position });
@@ -571,7 +571,7 @@ impl Render for GitLog {
                         .collect()
                 })
             })
-            .track_scroll(self.scroll.clone())
+            .track_scroll(&self.scroll)
             .flex_1()
             .h_full()
             .py_1()

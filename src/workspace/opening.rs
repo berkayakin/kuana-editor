@@ -169,7 +169,7 @@ impl Workspace {
                 let offset = start + text.char_indices().nth(col).map_or(text.len(), |(i, _)| i);
                 e.go_to(offset, window, cx);
             });
-            window.focus(&editor.focus_handle(cx));
+            window.focus(&editor.focus_handle(cx), cx);
         });
     }
 

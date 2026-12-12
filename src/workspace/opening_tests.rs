@@ -279,8 +279,7 @@ fn a_missing_file_says_so_without_a_tab(cx: &mut TestAppContext) {
     ws.open(cx, &project.path("missing.txt"));
     let (message, _) = prompt(cx).expect("an error");
     assert_eq!(message, format!("Couldn't open {}", project.path("missing.txt").display()));
-    // GPUI's own name for an OK button.
-    answer(cx, "Ok");
+    answer(cx, "OK");
     assert_eq!(ws.tabs(cx), [["a.txt"]]);
     assert_eq!(ws.active_path(cx), Some(project.path("a.txt")));
     // A file asked for right after it still opens, in its turn.
@@ -288,7 +287,7 @@ fn a_missing_file_says_so_without_a_tab(cx: &mut TestAppContext) {
     ws.open_soon(cx, &project.path("missing.txt"));
     ws.open_soon(cx, &project.path("b.txt"));
     settle(cx);
-    answer(cx, "Ok");
+    answer(cx, "OK");
     assert!(prompt(cx).is_none());
     assert_eq!(ws.tabs(cx), [["a.txt", "b.txt"]]);
     assert_eq!(ws.active_path(cx), Some(project.path("b.txt")));

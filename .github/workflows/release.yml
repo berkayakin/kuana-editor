@@ -89,7 +89,7 @@ jobs:
             libvulkan-dev libasound2-dev libssl-dev libzstd-dev
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.94"
+          toolchain: "1.100"
       # Without KUANA_RELEASE, which is for the builds: the tests run as CI's do,
       # in a Kuana that neither updates itself nor insists on being the only one.
       - run: env -u KUANA_RELEASE cargo test --locked --workspace
@@ -104,7 +104,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.94"
+          toolchain: "1.100"
           targets: aarch64-apple-darwin, x86_64-apple-darwin
       - run: cargo install cargo-bundle --locked
       - name: Build both architectures
@@ -243,7 +243,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.94"
+          toolchain: "1.100"
           targets: ${{ matrix.target }}
       # The target is named, so the build is for this architecture even if the
       # toolchain itself runs emulated.
@@ -299,7 +299,7 @@ jobs:
             libvulkan-dev libasound2-dev libssl-dev libzstd-dev
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.94"
+          toolchain: "1.100"
       - run: cargo build --profile dist --locked
       # Beside kuana: copied to Linux machines of this architecture it connects to.
       - run: cargo build --profile dist --locked -p kuana-server
@@ -335,7 +335,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.94"
+          toolchain: "1.100"
           targets: ${{ matrix.arch }}-unknown-linux-musl
       - run: cargo build --profile dist --locked -p kuana-server --target ${{ matrix.arch }}-unknown-linux-musl
       - name: Package

@@ -589,7 +589,7 @@ pub fn processes(dir: &Path) -> Vec<Process> {
             Process { pid, name, command, program }
         })
         .collect();
-    processes.sort_by(|a, b| b.pid.cmp(&a.pid));
+    processes.sort_by_key(|a| std::cmp::Reverse(a.pid));
     processes
 }
 

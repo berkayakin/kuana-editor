@@ -464,7 +464,7 @@ impl Workspace {
                     ws.close_modal(window, cx);
                     // So ⌘Z undoes it.
                     if in_tree {
-                        window.focus(&ws.tree.focus_handle(cx));
+                        window.focus(&ws.tree.focus_handle(cx), cx);
                     }
                 }
                 Err(err) => dialog.update(cx, |d, cx| d.set_error(err, cx)),
@@ -739,7 +739,7 @@ impl Workspace {
                 self.toast(ToastKind::Error, format!("Couldn't {verb} {label}"), Some(err.to_string()), cx);
             }
         }
-        window.focus(&self.tree.focus_handle(cx));
+        window.focus(&self.tree.focus_handle(cx), cx);
         self.after_fs_change(&changed, cx);
         self.schedule_session_save(cx);
     }
@@ -919,7 +919,7 @@ impl Workspace {
         };
         let created = added.iter().cloned().map(crate::file_history::Change::Created).collect();
         self.file_history.record(label, crate::file_history::Change::Batch(created));
-        window.focus(&self.tree.focus_handle(cx));
+        window.focus(&self.tree.focus_handle(cx), cx);
         self.tree.update(cx, |t, _| t.expand(dir.clone()));
         self.reveal_in_tree(&first, cx);
         self.after_fs_change(&added, cx);
@@ -984,7 +984,8 @@ impl Workspace {
                 open_window(Some(window.bounds()), cx, move |ws, window, cx| {
                     ws.open_folders(dirs, window, cx);
                     ws.open_dropped(&files, window, cx);
-                });
+                })
+                .detach();
             }
             return;
         }
@@ -1080,7 +1081,7 @@ impl Workspace {
                 }
                 // The alert took the keyboard: back to the tree, where ⌘Z undoes it.
                 if ws.view_shown(SidebarMode::Files) {
-                    window.focus(&ws.tree.focus_handle(cx));
+                    window.focus(&ws.tree.focus_handle(cx), cx);
                 }
             })
             .ok();

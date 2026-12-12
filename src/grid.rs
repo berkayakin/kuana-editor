@@ -117,7 +117,7 @@ impl GridTable {
                         None => el.text_color(theme.text_dim).child("(null)"),
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        window.focus(&this.focus);
+                        window.focus(&this.focus, cx);
                         this.cell = Some((r, c));
                         cx.notify();
                     }))
@@ -201,7 +201,7 @@ impl Render for GridTable {
                 range.filter(|&r| r < this.rows.len()).map(|r| this.render_row(r, focused, &theme, cx)).collect()
             }),
         )
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .flex_1()
         .min_h_0()
         .w(px(total));

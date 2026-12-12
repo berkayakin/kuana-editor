@@ -68,14 +68,15 @@ impl Kind {
 
 /// Opens `build`'s view in a window of its own over `parent`, titled
 /// `title`. The view is made in the new window, so what it sets up for a
-/// window (focus, editors' listeners) is for that one.
+/// window (focus, editors' listeners) is for that one. The window opens on the next turn of the
+/// event loop, when the task finishes (None if it couldn't).
 pub fn open<V: Render + Focusable>(
     kind: Kind,
     title: impl Into<SharedString>,
     parent: &Window,
     cx: &mut App,
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
-) -> Option<WindowHandle<ToolWindow<V>>> {
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<Option<WindowHandle<ToolWindow<V>>>> {
     let title = title.into();
     let parent_bounds = parent.bounds();
     let min = kind.min_size();
@@ -107,18 +108,18 @@ pub fn open<V: Render + Focusable>(
         window_decorations: crate::window_frame::decorations(),
         ..Default::default()
     };
-    let opened = cx.open_window(options, |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         crate::window_frame::opened(window, cx);
         let view = build(window, cx);
         cx.new(|cx| ToolWindow::new(kind, title, view, window, cx))
     });
-    match opened {
+    cx.spawn(async move |_| match opened.await {
         Ok(handle) => Some(handle),
         Err(err) => {
             eprintln!("couldn't open a window: {err}");
             None
         }
-    }
+    })
 }
 
 /// Closes the window, if it's still open. Deferred: it may be asked from
@@ -150,7 +151,7 @@ pub struct ToolWindow<V> {
 
 impl<V: Render + Focusable> ToolWindow<V> {
     fn new(kind: Kind, title: SharedString, view: Entity<V>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        window.focus(&view.focus_handle(cx));
+        window.focus(&view.focus_handle(cx), cx);
         let mut last = window.bounds().size;
         let subscriptions = vec![cx.observe_window_bounds(window, move |this, window, cx| {
             // Moves aren't kept: it opens over its project window each time.

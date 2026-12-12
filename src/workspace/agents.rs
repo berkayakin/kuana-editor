@@ -129,7 +129,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
-                let Ok(done) = store.read_with(cx, |s, _| s.choices().into_iter().find(|c| c.id == agent).map(|c| (c.installing, c.installed, c.error))) else { return };
+                let done = store.read_with(cx, |s, _| s.choices().into_iter().find(|c| c.id == agent).map(|c| (c.installing, c.installed, c.error)));
                 match done {
                     Some((true, _, _)) => continue,
                     Some((false, true, _)) => {
@@ -152,7 +152,7 @@ impl Workspace {
         let shown = self.items(cx).into_iter().find_map(|item| item.agent().filter(|v| v.read(cx).session == session).cloned());
         if let Some(view) = shown {
             self.activate_item(&PaneItem::Agent(view.clone()), window, cx);
-            window.focus(&view.read(cx).composer().focus_handle(cx));
+            window.focus(&view.read(cx).composer().focus_handle(cx), cx);
             return view;
         }
         let view = cx.new(|cx| SessionView::new(session, cx));
@@ -166,7 +166,7 @@ impl Workspace {
             self.active_pane = pane;
         }
         self.add_tab(PaneItem::Agent(view.clone()), window, cx);
-        window.focus(&view.read(cx).composer().focus_handle(cx));
+        window.focus(&view.read(cx).composer().focus_handle(cx), cx);
         self.schedule_session_save(cx);
         view
     }
@@ -747,7 +747,7 @@ impl Workspace {
                 if answer.await {
                     this.update_in(cx, |ws, window, cx| ws.write_for_agent(&session, id, path, content, window, cx)).ok();
                 } else {
-                    session.update(cx, |s, _| s.answer(id, Err(RpcError::internal("The user didn't allow writing outside the project")))).ok();
+                    session.update(cx, |s, _| s.answer(id, Err(RpcError::internal("The user didn't allow writing outside the project"))));
                 }
             })
             .detach();
@@ -786,7 +786,7 @@ impl Workspace {
             let session = session.clone();
             cx.spawn(async move |_, cx| {
                 let saved = saving.await;
-                session.update(cx, |s, _| s.answer(id, saved.map(|()| json!({})).map_err(RpcError::internal))).ok();
+                session.update(cx, |s, _| s.answer(id, saved.map(|()| json!({})).map_err(RpcError::internal)));
             })
             .detach();
             return;
@@ -1252,8 +1252,7 @@ impl Workspace {
                     }
                 }
                 cx.notify();
-            })
-            .ok();
+            });
         })
         .detach();
     }
@@ -1315,7 +1314,7 @@ impl Workspace {
         if let Some(item) = item {
             view.update(cx, |v, cx| v.add_context(item, cx));
         }
-        window.focus(&view.read(cx).composer().focus_handle(cx));
+        window.focus(&view.read(cx).composer().focus_handle(cx), cx);
     }
 
     /// Fix with Agent: the problem at the caret, with the lines around it, as

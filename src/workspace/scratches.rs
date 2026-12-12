@@ -77,7 +77,7 @@ impl Workspace {
                     ws.move_to_trash_then(&path, window, cx, move |_, window, cx| {
                         let choices = scratch_choices();
                         picker.update(cx, |p, cx| p.refill_choices(choices, cx));
-                        window.focus(&picker.focus_handle(cx));
+                        window.focus(&picker.focus_handle(cx), cx);
                     });
                 }
             }

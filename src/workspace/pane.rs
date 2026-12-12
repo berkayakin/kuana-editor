@@ -660,7 +660,7 @@ impl Pane {
                     .hover_bg(theme.hover)
                     .on_click(move |_, window, cx| {
                         editor.update(cx, |e, cx| e.jump(offset, window, cx));
-                        window.focus(&editor.focus_handle(cx));
+                        window.focus(&editor.focus_handle(cx), cx);
                     })
                     .child(crumb.name),
             );

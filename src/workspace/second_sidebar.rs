@@ -254,7 +254,7 @@ impl Workspace {
             let name = div()
                 .id("second-title")
                 .flex()
-                .flex_shrink()
+                .flex_shrink(1.)
                 .min_w_0()
                 .items_center()
                 .gap_1p5()

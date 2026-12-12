@@ -529,7 +529,7 @@ fn vscode_keys(keys: &str) -> Option<String> {
         .collect();
     let strokes = strokes?;
     // Each stroke must be one GPUI knows.
-    strokes.iter().all(|s| gpui::Keystroke::parse(s).is_ok()).then(|| strokes.join(" "))
+    strokes.iter().all(|s| gpui::Keystroke::parse_with_os(s, crate::keymap::host_os()).is_ok()).then(|| strokes.join(" "))
 }
 
 /// The keymap context for a binding's `when`: none for an empty one, the

@@ -44,7 +44,7 @@ fn stripes(theme: &Theme, scale: f32) -> gpui::Background {
     let row = (row_height(theme) * scale).round();
     let periods = (row / (10. * scale)).round().max(1.);
     let width = scale.round().max(1.);
-    pattern_slash(theme.border.into(), width, row / periods - width)
+    pattern_slash(theme.border, width, row / periods - width)
 }
 /// Room on the right of a change's first row for its Stage / Unstage button.
 const CHANGE_BUTTON_ROOM: f32 = 84.;

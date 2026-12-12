@@ -8,7 +8,7 @@
 use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Corner, Div, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
+    AnyElement, App, Bounds, Context, Anchor, Div, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, IntoElement,
     MouseButton, MouseMoveEvent, Pixels, Point, Render, SharedString, Task, Window, canvas, div, point, prelude::*, px,
 };
 
@@ -358,7 +358,7 @@ fn heads_into(from: Point<Pixels>, to: Point<Pixels>, submenu: Bounds<Pixels>) -
 /// when it fits there, else on the left, else on the side with more room
 /// (then moved into the window). `row` is the submenu's row, `menu` the
 /// menu around it, `width` the submenu's (as last drawn, or a guess).
-fn submenu_place(row: Bounds<Pixels>, menu: Bounds<Pixels>, width: Pixels, window_width: Pixels) -> (Corner, gpui::Point<Pixels>) {
+fn submenu_place(row: Bounds<Pixels>, menu: Bounds<Pixels>, width: Pixels, window_width: Pixels) -> (Anchor, gpui::Point<Pixels>) {
     let (gap, margin) = (px(SUBMENU_GAP), px(WINDOW_MARGIN));
     // The submenu's first row level with its row: its box's padding and border above it.
     let top = row.top() - px(5.);
@@ -367,9 +367,9 @@ fn submenu_place(row: Bounds<Pixels>, menu: Bounds<Pixels>, width: Pixels, windo
     let room_right = window_width - margin - right_x;
     let room_left = left_x - margin;
     if room_right >= width || room_right >= room_left {
-        (Corner::TopLeft, point(right_x, top))
+        (Anchor::TopLeft, point(right_x, top))
     } else {
-        (Corner::TopRight, point(left_x, top))
+        (Anchor::TopRight, point(left_x, top))
     }
 }
 
@@ -392,7 +392,7 @@ pub fn menu_open(cx: &App) -> bool {
 impl ContextMenu {
     pub fn new(entries: Vec<MenuEntry>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         // Closed, a menu is dropped: `menu_open` needs no word of it.
         let me = cx.weak_entity();
         cx.update_default_global::<OpenMenus, _>(|menus, _| {
@@ -866,19 +866,19 @@ mod tests {
         let row = bounds(105., 300., 230., 24.);
         // Room on the right: beside the menu, its first row level with the row.
         let (corner, at) = submenu_place(row, menu, px(220.), px(1200.));
-        assert_eq!(corner, Corner::TopLeft);
+        assert_eq!(corner, Anchor::TopLeft);
         assert_eq!(at, point(px(342.), px(295.)));
         // At the window's right edge: on the left of the menu instead.
         let menu = bounds(950., 100., 240., 400.);
         let row = bounds(955., 300., 230., 24.);
         let (corner, at) = submenu_place(row, menu, px(220.), px(1200.));
-        assert_eq!(corner, Corner::TopRight);
+        assert_eq!(corner, Anchor::TopRight);
         assert_eq!(at.x, px(948.));
         // Room on neither side: the side with more of it.
         let (corner, _) = submenu_place(bounds(55., 300., 230., 24.), bounds(50., 100., 240., 400.), px(300.), px(500.));
-        assert_eq!(corner, Corner::TopLeft);
+        assert_eq!(corner, Anchor::TopLeft);
         let (corner, _) = submenu_place(bounds(205., 300., 230., 24.), bounds(200., 100., 240., 400.), px(300.), px(500.));
-        assert_eq!(corner, Corner::TopRight);
+        assert_eq!(corner, Anchor::TopRight);
     }
 
     #[test]

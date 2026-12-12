@@ -54,7 +54,7 @@ impl InputDialog {
                 e.select_range(range, cx);
             }
         });
-        window.focus(&input.focus_handle(cx));
+        window.focus(&input.focus_handle(cx), cx);
         // Clear a stale error as soon as the user edits the name.
         cx.subscribe(&input, |this: &mut Self, _, _: &EditorEvent, cx| {
             if this.error.take().is_some() {

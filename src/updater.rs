@@ -107,8 +107,9 @@ pub fn init(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST_CHECK).await;
         loop {
-            let enabled = cx.update(|cx| Settings::get(cx).auto_update.unwrap_or(true)).unwrap_or(false);
-            if enabled && let Ok(task) = cx.update(check) {
+            let enabled = cx.update(|cx| Settings::get(cx).auto_update.unwrap_or(true));
+            if enabled {
+                let task = cx.update(check);
                 // Background checks fail quietly; Check for Updates reports errors.
                 task.await.ok();
             }
@@ -146,7 +147,7 @@ pub fn check(cx: &mut App) -> Task<Result<Check, String>> {
             // A failed check keeps an update that's already downloaded.
             Ok(None) | Err(_) => previous,
         };
-        cx.update_global(|u: &mut Updater, _| u.state = state).ok();
+        cx.update_global(|u: &mut Updater, _| u.state = state);
         result.map(|update| match update {
             Some(update) => Check::Ready(update.version),
             None => Check::UpToDate,
@@ -171,14 +172,13 @@ pub fn restart(cx: &mut App) -> Task<Result<(), String>> {
             cx.spawn(async move |cx| {
                 if let Err(err) = job.await {
                     // The next check downloads it again if it changed.
-                    cx.update_global(|u: &mut Updater, _| u.state = State::Idle).ok();
+                    cx.update_global(|u: &mut Updater, _| u.state = State::Idle);
                     return Err(err);
                 }
                 cx.update(|cx| {
                     cx.update_global(|u: &mut Updater, _| u.state = State::Installed { version });
                     quit_to_relaunch(cx);
-                })
-                .ok();
+                });
                 Ok(())
             })
         }

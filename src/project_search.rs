@@ -84,7 +84,7 @@ impl ProjectSearch {
         if let Some(text) = initial {
             query.update(cx, |q, cx| q.set_text(&text, cx));
         }
-        window.focus(&query.focus_handle(cx));
+        window.focus(&query.focus_handle(cx), cx);
         let subscription = cx.subscribe(&query, |this, _, _: &EditorEvent, cx| this.search(cx));
         let mut this = Self {
             places,
@@ -312,7 +312,7 @@ impl ProjectSearch {
             &self.query
         };
         to.update(cx, |e, cx| e.select_all_text(cx));
-        window.focus(&to.focus_handle(cx));
+        window.focus(&to.focus_handle(cx), cx);
     }
 
     fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -550,7 +550,7 @@ impl Render for ProjectSearch {
                     .collect()
             })
         })
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px(260.))
         .w_full();
         let list = div().relative().child(list).child(crate::ui::list_scrollbar("project-results-scrollbar", &self.scroll, cx));

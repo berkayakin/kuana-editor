@@ -2439,14 +2439,14 @@ fn line_starts_one_by_one(before: &Rope, edits: &[Replaced], starts: &[usize]) -
         let mut i = from + 1;
         while i < changes.len() {
             changes[i] += delta;
-            i += i & i.wrapping_neg();
+            i += i.isolate_lowest_one();
         }
     };
     let offset = |changes: &[isize], ix: usize| {
         let (mut sum, mut i) = (0, ix + 1);
         while i > 0 {
             sum += changes[i];
-            i -= i & i.wrapping_neg();
+            i -= i.isolate_lowest_one();
         }
         moved(starts[ix], sum)
     };

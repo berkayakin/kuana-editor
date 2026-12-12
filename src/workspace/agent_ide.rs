@@ -199,7 +199,7 @@ impl Workspace {
         match self.show_diff(source, window, cx) {
             Some(diff) => {
                 if let Some(focused) = focused {
-                    window.focus(&focused);
+                    window.focus(&focused, cx);
                 }
                 self.agents.proposals.insert(diff.entity_id(), proposal);
                 Ok(diff)
@@ -302,7 +302,7 @@ impl Workspace {
             self.activate_item(&PaneItem::Editor(editor), window, cx);
         }
         if let Some(focused) = focused {
-            window.focus(&focused);
+            window.focus(&focused, cx);
         }
         taken
     }

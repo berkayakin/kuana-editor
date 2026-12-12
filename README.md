@@ -123,7 +123,7 @@ updates itself from then on.
 | **Windows** (x64, Arm64) | Stable: tested across its main areas |
 | **Linux** (x64, Arm64) | **Beta**: works, but has had little testing so far; a `.tar.gz` only, no packages yet |
 
-**Or build it** (Rust 1.94+ and `cmake`):
+**Or build it** (Rust 1.100+ and `cmake`):
 
 ```bash
 git clone https://github.com/berkayakin/kuana-editor.git

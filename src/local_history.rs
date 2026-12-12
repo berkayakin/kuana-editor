@@ -151,7 +151,7 @@ pub fn versions(path: &Path) -> Vec<Version> {
 fn versions_in(dir: &Path) -> Vec<Version> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut list: Vec<Version> = entries.filter_map(|e| Version::parse(e.ok()?.path())).collect();
-    list.sort_by(|a, b| b.time.cmp(&a.time));
+    list.sort_by_key(|a| std::cmp::Reverse(a.time));
     list
 }
 

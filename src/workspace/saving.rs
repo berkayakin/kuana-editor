@@ -571,11 +571,11 @@ impl Workspace {
         if self.items(cx).is_empty() {
             self.show_find = false;
             self.find_bar.update(cx, |f, cx| f.set_target(None, cx));
-            window.focus(&self.focus_handle);
+            window.focus(&self.focus_handle, cx);
         } else if was_active_pane || self.active_item(cx).is_none() {
             let pane = self.active_pane.clone();
             match pane.read(cx).is_empty() {
-                true => window.focus(&self.focus_handle),
+                true => window.focus(&self.focus_handle, cx),
                 false => {
                     let ix = pane.read(cx).active_ix();
                     self.activate_in(&pane, ix, window, cx);

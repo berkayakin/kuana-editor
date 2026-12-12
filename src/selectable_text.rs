@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, CursorStyle, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    App, Bounds, CursorStyle, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, StyledText, Window, fill, point, px,
     size,
 };
@@ -155,14 +155,6 @@ impl SelectableText {
     pub fn new(key: Key, content: SharedString, text: StyledText, selection: Rc<TextSelection>, links: Vec<(Range<usize>, String)>, color: Hsla) -> Self {
         selection.note_text(key, &content);
         SelectableText { key, text, content, selection, links: Rc::new(links), color }
-    }
-}
-
-impl IntoElement for SelectableText {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

@@ -96,9 +96,7 @@ impl Workspace {
                 if shown.elapsed() >= FOLLOW_EVERY {
                     shown = std::time::Instant::now();
                     let text = with(&crate::ai::tasks::assist_code_so_far(&reply));
-                    if diff.update(cx, |d, cx| d.set_proposed(text, true, cx)).is_err() {
-                        return;
-                    }
+                    diff.update(cx, |d, cx| d.set_proposed(text, true, cx));
                 }
             }
             let failure = match (error, &stop) {

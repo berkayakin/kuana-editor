@@ -13,7 +13,7 @@ use std::{
 
 use gpui::{
     App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement, Render, ScrollHandle,
-    ScrollWheelEvent, Styled, Subscription, Task, Window, div, prelude::*, px,
+    ScrollEvent, Styled, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::{
@@ -209,8 +209,8 @@ impl Render for MarkdownPreview {
                     .px_6()
                     .py_5()
                     // ⌘/Ctrl + wheel zooms, like a browser.
-                    .on_scroll_wheel(cx.listener(|p, event: &ScrollWheelEvent, _, cx| {
-                        if event.modifiers.secondary() {
+                    .on_scroll(cx.listener(|p, event: &ScrollEvent, _, cx| {
+                        if event.modifiers.secondary(cx) {
                             cx.stop_propagation();
                             p.zoom_rest += f32::from(event.delta.pixel_delta(px(20.)).y);
                             // About one wheel notch per step.

@@ -12,6 +12,8 @@ license = "MIT OR Apache-2.0"
 name = "kuana"
 version = "0.4.2"
 edition = "2024"
+# GPUI 0.3 uses `str::trim_prefix`; older toolchains fail deep in its macros.
+rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 
 [package.metadata.bundle]
@@ -37,7 +39,10 @@ polling = "3.11"
 # Run tabs on Windows hand PowerShell their script encoded (`-EncodedCommand`).
 base64 = "0.22"
 futures = "0.3.34"
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
+gpui = "0.3.0"
+# GPUI's platform backends (`gpui_platform::application()`). Without `font-kit` macOS draws no text;
+# `runtime_shaders` compiles Metal shaders at launch, since this machine's Xcode has no Metal toolchain.
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 # Image dimensions for previews (GPUI already depends on it, with its formats).
 image = { version = "0.25", default-features = false }
 globset = "0.4"
@@ -83,7 +88,6 @@ sha2 = "0.10"
 flate2 = "1"
 similar = "3.2.0"
 toml = "0.8"
-trash = "5"
 tree-sitter = { version = "0.26.13", features = ["wasm"] }
 tree-sitter-language = "0.1"
 tree-sitter-bash = "0.25.1"
@@ -128,7 +132,7 @@ pulldown-cmark = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 # TestAppContext for tests of entities and views.
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui = { version = "0.3.0", features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
 # setsid for the login shell that reports PATH, so it can't take over Kuana's terminal.
@@ -139,24 +143,16 @@ objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDocumentController", "NSImage", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSObject", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 
+# The Trash for deletes and their undo (`file_history`); macOS's is used directly.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+trash = "5"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # The window's HWND, whose taskbar button flashes for an agent session's news.
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"
-
-# GPUI 0.2.2 needs taffy 0.9.0 exactly; this copy never reuses a cached final
-# layout, so an element doesn't keep the shrink-to-fit layout it got while its
-# parent was being measured (text fields at their minimum width at some window widths).
-[patch.crates-io]
-taffy = { path = "vendor/taffy" }
-# GPUI 0.2.2 with Zed's later fix for idle GPU use (zed-industries/zed#45369):
-# it re-rendered the whole window every display refresh for a second after any
-# input, mouse moves included; now only after input that changed something,
-# arriving at 60 events a second or more (scrolling, dragging). See
-# vendor/gpui/KUANA.md.
-gpui = { path = "vendor/gpui" }
 
 # Debug builds: Kuana's own code compiles quickly, dependencies (tree-sitter, oxc, gpui) stay fast.
 [profile.dev]

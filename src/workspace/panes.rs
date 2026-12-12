@@ -38,7 +38,7 @@ impl Workspace {
                 let split = item.split(cx);
                 self.add_tab(split, window, cx);
             }
-            None => window.focus(&self.focus_handle),
+            None => window.focus(&self.focus_handle, cx),
         }
         self.schedule_session_save(cx);
         cx.notify();
@@ -135,7 +135,7 @@ impl Workspace {
         self.active_pane = pane.clone();
         match pane.read(cx).active_item().cloned() {
             Some(item) => self.activate_item(&item, window, cx),
-            None => window.focus(&self.focus_handle),
+            None => window.focus(&self.focus_handle, cx),
         }
         cx.notify();
     }
@@ -383,7 +383,7 @@ impl Workspace {
         // Without a repository the view has no message box: focusing it would
         // leave the keyboard with nothing on screen, and shortcuts dead.
         if self.has_repo(cx) {
-            self.git_panel.read(cx).focus_message(window, cx);
+            self.git_panel.update(cx, |p, cx| p.focus_message(window, cx));
         }
         self.save_state(cx);
         cx.notify();

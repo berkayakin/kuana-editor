@@ -99,8 +99,7 @@ impl Workspace {
                         }
                         _ => view.update(cx, |v, cx| v.file_failed(cx)),
                     }
-                })
-                .ok();
+                });
             })
             .detach();
         }
@@ -188,8 +187,7 @@ impl Workspace {
                         }
                         _ => view.update(cx, |v, cx| v.file_failed(cx)),
                     }
-                })
-                .ok();
+                });
             })
             .detach();
         }
@@ -269,7 +267,7 @@ impl Workspace {
                 let offset = *offset;
                 ws.navigate_to(path.clone(), window, cx, move |_, editor, window, cx| {
                     editor.update(cx, |e, cx| e.go_to(offset, window, cx));
-                    window.focus(&editor.focus_handle(cx));
+                    window.focus(&editor.focus_handle(cx), cx);
                 });
             }
             MultiBufferEvent::Changed => cx.notify(),

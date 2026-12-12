@@ -108,7 +108,7 @@ impl Scrolled for gpui::ScrollHandle {
     }
 
     fn max_offset_y(&self) -> Pixels {
-        self.max_offset().height
+        self.max_offset().y
     }
 
     fn set_offset_y(&self, y: Pixels) {
@@ -122,7 +122,7 @@ impl Scrolled for gpui::ListState {
     }
 
     fn max_offset_y(&self) -> Pixels {
-        self.max_offset_for_scrollbar().height
+        self.max_offset_for_scrollbar().y
     }
 
     fn set_offset_y(&self, y: Pixels) {
@@ -160,7 +160,7 @@ pub fn scrollbar(id: impl Into<gpui::ElementId>, handle: &impl Scrolled, cx: &Ap
                     let view = window.current_view();
                     cx.spawn(async move |cx| {
                         cx.background_executor().timer(delay).await;
-                        cx.update(|cx| cx.notify(view)).ok();
+                        cx.update(|cx| cx.notify(view));
                     })
                     .detach();
                 }
@@ -324,6 +324,7 @@ pub fn soft_shadow(theme: &Theme, depth: u8) -> Vec<gpui::BoxShadow> {
             offset: gpui::point(px(0.), px(y)),
             blur_radius: px(blur),
             spread_radius: px(0.),
+            inset: false,
         })
         .collect()
 }
@@ -570,7 +571,7 @@ fn request_sheen_frame(view: gpui::EntityId, cx: &mut App) {
             let timer = cx.background_executor().timer(wait);
             cx.spawn(async move |cx| {
                 timer.await;
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     let views = SHEEN_FRAMES.with_borrow_mut(|frames| {
                         frames.last = Some(Instant::now());
                         std::mem::take(&mut frames.waiting)
@@ -754,6 +755,7 @@ pub fn glow(theme: &Theme, color: Hsla, blur: f32, spread: f32) -> Vec<gpui::Box
         offset: gpui::point(px(0.), px(0.)),
         blur_radius: px(blur),
         spread_radius: px(spread),
+        inset: false,
     }]
 }
 
@@ -871,7 +873,7 @@ impl<E: StatefulInteractiveElement + Styled + IntoElement + 'static> HoverFill f
 
 fn fade_fill<E: HoverFill>(mut el: E, rest: Hsla, hover: Hsla, duration: std::time::Duration) -> Transition<E> {
     let id = el.interactivity().element_id.clone().expect("hover fills need an element id");
-    el.with_hover_transition(gpui::ElementId::NamedChild(Box::new(id), "hover".into()), duration, move |mut el, t| {
+    el.with_hover_transition(gpui::ElementId::NamedChild(std::sync::Arc::new(id), "hover".into()), duration, move |mut el, t| {
         if el.style().background.is_some() { el } else { el.bg(mix(rest, hover, t)) }
     })
 }
@@ -1052,7 +1054,7 @@ fn label_of(bindings: &[gpui::KeyBinding]) -> Option<String> {
     let parts: Vec<String> = binding
         .keystrokes()
         .iter()
-        .map(|k| shortcut_label(&k.to_string()))
+        .map(|k| shortcut_label(&k.unparse(crate::keymap::host_os())))
         .collect();
     Some(parts.join(" "))
 }

@@ -94,9 +94,9 @@ pub fn offer_report(dir: &Path, window: &mut Window, cx: &mut App) {
     );
     let answer = window.prompt(PromptLevel::Warning, "Kuana ran into a bug last time", Some(&detail), &["Report on GitHub…", "Show Log", "Not Now"], cx);
     cx.spawn(async move |cx| match answer.await {
-        Ok(0) => cx.update(|cx| cx.open_url(&panic.issue_url(&home()))).ok(),
-        Ok(1) => cx.update(|cx| cx.reveal_path(&path)).ok(),
-        _ => None,
+        Ok(0) => cx.update(|cx| cx.open_url(&panic.issue_url(&home()))),
+        Ok(1) => cx.update(|cx| cx.reveal_path(&path)),
+        _ => {}
     })
     .detach();
 }

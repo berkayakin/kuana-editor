@@ -244,7 +244,7 @@ impl Picker {
             PickerMode::Bookmarks => "Filter bookmarks",
         };
         let query = cx.new(|cx| Editor::single_line(placeholder, cx));
-        window.focus(&query.focus_handle(cx));
+        window.focus(&query.focus_handle(cx), cx);
         let shortcuts = Arc::new(actions.iter().map(|a| binding_label(a.action.as_ref(), window)).collect());
         let subscription = cx.subscribe(&query, |this, query, _: &EditorEvent, cx| {
             if this.mode == PickerMode::Symbols {
@@ -538,7 +538,7 @@ impl Picker {
             }
             if pattern.is_some() {
                 // Stable, so recency breaks ties.
-                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                scored.sort_by_key(|a| std::cmp::Reverse(a.0));
             }
             items.extend(scored.into_iter().map(|(_, i)| i));
             let actions = self.actions.clone();
@@ -558,7 +558,7 @@ impl Picker {
             let mut scored: Vec<(u32, Item)> =
                 (0..self.actions.len()).filter_map(|ix| self.action_item(ix, pattern.as_ref())).collect();
             if pattern.is_some() {
-                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                scored.sort_by_key(|a| std::cmp::Reverse(a.0));
             }
             let limit = if self.mode == PickerMode::Everywhere {
                 if pattern.is_some() { 12 } else { 6 }
@@ -597,7 +597,7 @@ impl Picker {
                 }
             }
             if pattern.is_some() {
-                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                scored.sort_by_key(|a| std::cmp::Reverse(a.0));
             }
             items.extend(scored.into_iter().map(|(_, i)| i));
         }
@@ -646,7 +646,7 @@ impl Picker {
                 scored.push((score, Item::Location { ix }));
             }
             if pattern.is_some() {
-                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                scored.sort_by_key(|a| std::cmp::Reverse(a.0));
             }
             items.extend(scored.into_iter().map(|(_, i)| i));
         }
@@ -685,7 +685,7 @@ impl Picker {
                 (0..self.symbols.len()).filter_map(|ix| self.symbol_item(ix, pattern.as_ref())).collect();
             if pattern.is_some() {
                 // Stable, so document order breaks ties.
-                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                scored.sort_by_key(|a| std::cmp::Reverse(a.0));
             }
             items.extend(scored.into_iter().map(|(_, i)| i));
         }
@@ -916,7 +916,7 @@ impl Render for Picker {
                                     .when(is_selected, |el| el.bg(theme.accent_soft))
                                     .row_hover(theme.hover)
                                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
-                                        this.confirm(ix, ev.modifiers().secondary(), cx)
+                                        this.confirm(ix, ev.modifiers().secondary(cx), cx)
                                     }));
                                 let row = match item {
                                     Item::File { path, name, dir, name_hl, dir_hl } => {
@@ -1094,7 +1094,7 @@ impl Render for Picker {
                     .collect()
             })
         })
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px((count.clamp(1, 12) * 30) as f32))
         .w_full();
         // Padding goes on a wrapper: GPUI's scroll-to-item counts a list's own
@@ -1168,7 +1168,7 @@ impl EventEmitter<GoToLineEvent> for GoToLine {}
 impl GoToLine {
     pub fn new(line_count: usize, current: (usize, usize), window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| Editor::single_line(format!("{}:{}", current.0, current.1), cx));
-        window.focus(&input.focus_handle(cx));
+        window.focus(&input.focus_handle(cx), cx);
         cx.subscribe(&input, |_, _, _: &EditorEvent, cx| cx.notify()).detach();
         Self { input, line_count, current }
     }

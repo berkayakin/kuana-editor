@@ -46,7 +46,7 @@ impl EventEmitter<BranchPickerEvent> for BranchPicker {}
 impl BranchPicker {
     pub fn new(repo: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| Editor::single_line("Search or create a branch", cx));
-        window.focus(&query.focus_handle(cx));
+        window.focus(&query.focus_handle(cx), cx);
         let subscription = cx.subscribe(&query, |this, _, _: &EditorEvent, cx| this.update_items(cx));
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { git::branches(&repo) }).await;
@@ -217,7 +217,7 @@ impl Render for BranchPicker {
                     .collect()
             })
         })
-        .track_scroll(self.scroll.clone())
+        .track_scroll(&self.scroll)
         .h(px((count.clamp(1, 12) * 30) as f32))
         .w_full();
         // Padding goes on a wrapper: GPUI's scroll-to-item counts a list's own

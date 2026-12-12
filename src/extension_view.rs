@@ -330,7 +330,7 @@ impl ExtensionView {
                 .child(icon_el(if expanded { Icon::ChevronDown } else { Icon::ChevronRight }, px(14.), theme.text_dim.into()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.selected = Some(id.clone());
                     this.set_expanded(&id, !expanded, cx);
                 }))
@@ -349,9 +349,9 @@ impl ExtensionView {
             .child(chevron)
             .children(icon.map(|path| svg().path(path).size(px(14.)).flex_shrink_0().text_color(tone_color)))
             .child(div().min_w_0().truncate().text_color(label_color).child(item.label.clone()))
-            .children(item.detail.clone().map(|d| div().flex_shrink().min_w_0().truncate().text_size(px(11.5)).text_color(theme.text_dim).child(d)))
+            .children(item.detail.clone().map(|d| div().flex_shrink(1.).min_w_0().truncate().text_size(px(11.5)).text_color(theme.text_dim).child(d)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                window.focus(&this.focus);
+                window.focus(&this.focus, cx);
                 // A double click opens or closes an item that has a command too.
                 if event.click_count() > 1 {
                     if let Some(row) = this.rows.get(ix).filter(|r| r.item.as_ref().is_some_and(|i| i.expandable)) {
@@ -365,7 +365,7 @@ impl ExtensionView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus);
+                    window.focus(&this.focus, cx);
                     this.selected = Some(menu_item.id.clone());
                     cx.emit(ExtensionViewEvent::Menu { item: menu_item.clone(), position: event.position });
                     cx.notify();
@@ -445,7 +445,7 @@ impl Render for ExtensionView {
                                 range.filter(|&ix| ix < this.rows.len()).map(|ix| this.render_row(ix, focused, cx)).collect()
                             }),
                         )
-                        .track_scroll(self.scroll.clone())
+                        .track_scroll(&self.scroll)
                         .size_full()
                         .pb_2(),
                     )

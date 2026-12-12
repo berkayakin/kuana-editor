@@ -201,7 +201,7 @@ impl Ws {
     pub fn type_soon(&self, cx: &mut TestAppContext, text: &str) {
         self.update(cx, |ws, window, cx| {
             let item = ws.active_item(cx).expect("a tab is current");
-            window.focus(&item.focus_handle(cx));
+            window.focus(&item.focus_handle(cx), cx);
         });
         for c in text.chars() {
             assert!(c.is_ascii(), "type_text takes ASCII: {c:?}");
@@ -211,7 +211,7 @@ impl Ws {
                 '\t' => "tab".to_string(),
                 c => c.to_string(),
             };
-            let keystroke = gpui::Keystroke::parse(&key).expect("a key");
+            let keystroke = gpui::Keystroke::parse_with_os(&key, crate::keymap::host_os()).expect("a key");
             cx.dispatch_keystroke(self.0.into(), keystroke);
         }
     }

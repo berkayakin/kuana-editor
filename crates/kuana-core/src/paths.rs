@@ -28,7 +28,8 @@ pub fn canonicalize(path: &Path) -> std::io::Result<PathBuf> {
 fn plain(path: &str) -> Option<String> {
     let (lead, rest, first) = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         (r"\\", rest, 0)
-    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+    } else {
+        let rest = path.strip_prefix(r"\\?\")?;
         // A drive letter, a colon and its root (`C:` alone is relative: the
         // current folder on that drive).
         let bytes = rest.as_bytes();
@@ -37,8 +38,6 @@ fn plain(path: &str) -> Option<String> {
             return None;
         }
         ("", rest, 1)
-    } else {
-        return None;
     };
     // MAX_PATH, its terminating NUL included.
     if lead.len() + rest.len() >= 260 {

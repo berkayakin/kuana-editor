@@ -96,7 +96,7 @@ fn parse(text: &str) -> Result<Vec<(usize, Step)>, String> {
             "pace" => Step::Pace(number("pace")?),
             "keys" => Step::Keys(
                 rest.split_whitespace()
-                    .map(|k| Keystroke::parse(k).map_err(|err| format!("line {line_no}: {err}")))
+                    .map(|k| Keystroke::parse_with_os(k, crate::keymap::host_os()).map_err(|err| format!("line {line_no}: {err}")))
                     .collect::<Result<_, _>>()?,
             ),
             // Only the separating space goes: the text may start with spaces.
@@ -309,7 +309,7 @@ async fn perform(step: &Step, pace: &mut u64, cx: &mut AsyncApp) -> Result<(), S
             std::io::stdout().flush().ok();
         }
         Step::Quit => {
-            cx.update(|cx| cx.quit()).map_err(|err| err.to_string())?;
+            cx.update(|cx| cx.quit());
         }
     }
     Ok(())
@@ -522,7 +522,6 @@ fn in_window(cx: &mut AsyncApp, f: impl FnOnce(&mut Window, &mut App) -> Result<
         let window = cx.active_window().or_else(|| cx.windows().into_iter().next()).ok_or("no window is open")?;
         window.update(cx, |_, window, cx| f(window, cx)).map_err(|err| err.to_string())?
     })
-    .map_err(|err| err.to_string())?
 }
 
 #[cfg(test)]
@@ -539,7 +538,7 @@ mod tests {
         let steps: Vec<Step> = steps.into_iter().map(|(_, s)| s).collect();
         assert_eq!(steps[0], Step::Wait(500));
         assert_eq!(steps[1], Step::Pace(40));
-        assert_eq!(steps[2], Step::Keys(vec![Keystroke::parse("secondary-p").unwrap(), Keystroke::parse("enter").unwrap()]));
+        assert_eq!(steps[2], Step::Keys(vec![Keystroke::parse_with_os("secondary-p", crate::keymap::host_os()).unwrap(), Keystroke::parse("enter").unwrap()]));
         assert_eq!(steps[3], Step::Type("  fn main".into()));
         assert_eq!(steps[4], Step::Action("kuana::GoToLine".into(), Some(serde_json::json!({"line": 3}))));
         assert_eq!(steps[5], Step::Action("kuana::ToggleTerminal".into(), None));

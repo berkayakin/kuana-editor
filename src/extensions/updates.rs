@@ -23,12 +23,12 @@ pub fn init(cx: &mut App) {
     cx.spawn(async move |cx| {
         cx.background_executor().timer(FIRST_CHECK).await;
         loop {
-            let Ok(pinned) = cx.update(|cx| pinned(Settings::get(cx))) else { break };
+            let pinned = cx.update(|cx| pinned(Settings::get(cx)));
             let found = cx.background_executor().spawn(async move { due(&pinned) }).await;
             if !found.is_empty() {
                 let updated = cx.background_executor().spawn(async move { install(&found) }).await;
-                if !updated.is_empty() && cx.update(|cx| updated_now(&updated, cx)).is_err() {
-                    break;
+                if !updated.is_empty() {
+                    cx.update(|cx| updated_now(&updated, cx));
                 }
             }
             cx.background_executor().timer(CHECK_EVERY).await;
