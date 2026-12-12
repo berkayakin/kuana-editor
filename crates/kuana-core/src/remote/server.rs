@@ -147,6 +147,8 @@ struct Listening {
     stop: Arc<AtomicBool>,
     /// Claude Code's lock file advertising it, and its token.
     lock: Option<(PathBuf, String)>,
+    /// Disconnected once the accepting thread has closed the port.
+    closed: std::sync::mpsc::Receiver<()>,
 }
 
 impl Listening {
@@ -154,6 +156,9 @@ impl Listening {
         self.stop.store(true, Ordering::SeqCst);
         // Wakes the accepting thread, which then sees `stop` and ends.
         let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+        // The lock file goes only once the port is closed, so nothing reads it
+        // gone while the port still answers.
+        let _ = self.closed.recv_timeout(std::time::Duration::from_secs(1));
         if let Some((path, _)) = &self.lock {
             let _ = std::fs::remove_file(path);
         }
@@ -523,7 +528,8 @@ impl State {
             None => None,
         };
         let stop = Arc::new(AtomicBool::new(false));
-        self.listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Listening { port, stop: stop.clone(), lock });
+        let (closing, closed) = std::sync::mpsc::channel::<()>();
+        self.listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Listening { port, stop: stop.clone(), lock, closed });
         let state = Arc::downgrade(self);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -535,6 +541,8 @@ impl State {
                     state.accepted_on(id, stream);
                 }
             }
+            drop(listener);
+            drop(closing);
         });
         Ok(json!({ "id": id, "port": port }))
     }
