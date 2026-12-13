@@ -546,6 +546,17 @@ impl TerminalView {
                 return;
             }
         }
+        // ⌘⌫ (Ctrl+Backspace elsewhere) clears what's typed at the prompt,
+        // as in Zed: Ctrl+U for readline shells. PowerShell and cmd don't
+        // bind Ctrl+U in their Windows editing mode; Escape clears the line there.
+        let secondary = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+        if keystroke.key == "backspace" && keystroke.modifiers == secondary {
+            cx.stop_propagation();
+            let title = self.title.to_ascii_lowercase();
+            let windows_shell = cfg!(windows) && ["powershell", "pwsh", "cmd"].iter().any(|s| title.starts_with(s) || title.contains(&format!(": {s}")));
+            self.input(&if windows_shell { b"\x1b" } else { b"\x15" }[..], cx);
+            return;
+        }
         let option_as_meta = Settings::get(cx).terminal_option_as_meta == Some(true);
         if let Some(bytes) = escape_for(keystroke, self.mode(), option_as_meta) {
             cx.stop_propagation();
