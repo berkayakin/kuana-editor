@@ -181,6 +181,10 @@ impl Workspace {
         {
             return;
         }
+        // On its way.
+        if self.merge_opening.as_ref().is_some_and(|(_, opening)| *opening == path) {
+            return;
+        }
         self.close_merge_window(cx);
         self.close_modal(window, cx);
         let title = format!("Merge {rel}");
@@ -188,24 +192,39 @@ impl Workspace {
         let opening = tool_window::open(tool_window::Kind::Merge, title, window, cx, move |window, cx| {
             cx.new(|cx| crate::merge_view::MergeView::new(&result, base, mine, other, window, cx))
         });
-        // A window opens on the next turn of the event loop.
-        cx.spawn_in(window, async move |this, cx| {
+        self.tool_windows_asked += 1;
+        let asked = self.tool_windows_asked;
+        self.merge_opening = Some((asked, path.clone()));
+        // A window opens on the next turn of the event loop. Not wanted by then
+        // (closed, superseded, or this window gone), it closes again.
+        cx.spawn(async move |this, cx| {
             let Some(handle) = opening.await else { return };
-            this.update_in(cx, move |ws, window, cx| ws.merge_window_opened(handle, path, rel, file, window, cx)).ok();
+            let kept = this.update_in(cx, move |ws, window, cx| ws.merge_window_opened(asked, handle, path, rel, file, window, cx));
+            if !kept.unwrap_or(false) {
+                cx.update(|cx| tool_window::close(handle, cx));
+            }
         })
         .detach();
     }
 
+    /// The Merge window asked for as `asked` is open: kept, unless it's no
+    /// longer wanted (false).
+    #[allow(clippy::too_many_arguments)]
     fn merge_window_opened(
         &mut self,
+        asked: usize,
         handle: WindowHandle<tool_window::ToolWindow<crate::merge_view::MergeView>>,
         path: PathBuf,
         rel: String,
         file: Entity<Editor>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Some(view) = tool_window::view(&handle, cx) else { return };
+    ) -> bool {
+        if self.merge_opening.as_ref().is_none_or(|(opening, _)| *opening != asked) {
+            return false;
+        }
+        self.merge_opening = None;
+        let Some(view) = tool_window::view(&handle, cx) else { return false };
         let subscription = cx.subscribe_in(&view, window, move |ws, _, event: &crate::merge_view::MergeViewEvent, window, cx| match event {
             crate::merge_view::MergeViewEvent::Close => {
                 ws.close_merge_window(cx);
@@ -238,6 +257,7 @@ impl Workspace {
             }
         });
         self.merge_window = Some((handle, path, subscription));
+        true
     }
 
     /// Asks the user what Git or SSH asks (`askpass`): a password or
@@ -1071,20 +1091,37 @@ impl Workspace {
             tool_window::activate(handle, cx);
             return;
         }
+        // On its way, reading what a push would send as it opens.
+        if self.push_opening.is_some() {
+            return;
+        }
         self.close_modal(window, cx);
         let opening = tool_window::open(tool_window::Kind::Push, "Push Commits", window, cx, |window, cx| {
             cx.new(|cx| PushDialog::new(repo, window, cx))
         });
-        // A window opens on the next turn of the event loop.
-        cx.spawn_in(window, async move |this, cx| {
+        self.tool_windows_asked += 1;
+        let asked = self.tool_windows_asked;
+        self.push_opening = Some(asked);
+        // A window opens on the next turn of the event loop. Not wanted by then
+        // (closed, or this window gone), it closes again.
+        cx.spawn(async move |this, cx| {
             let Some(handle) = opening.await else { return };
-            this.update_in(cx, move |ws, window, cx| ws.push_window_opened(handle, window, cx)).ok();
+            let kept = this.update_in(cx, move |ws, window, cx| ws.push_window_opened(asked, handle, window, cx));
+            if !kept.unwrap_or(false) {
+                cx.update(|cx| tool_window::close(handle, cx));
+            }
         })
         .detach();
     }
 
-    fn push_window_opened(&mut self, handle: WindowHandle<tool_window::ToolWindow<PushDialog>>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = tool_window::view(&handle, cx) else { return };
+    /// The Push window asked for as `asked` is open: kept, unless it's no
+    /// longer wanted (false).
+    fn push_window_opened(&mut self, asked: usize, handle: WindowHandle<tool_window::ToolWindow<PushDialog>>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.push_opening != Some(asked) {
+            return false;
+        }
+        self.push_opening = None;
+        let Some(dialog) = tool_window::view(&handle, cx) else { return false };
         let subscription = cx.subscribe_in(&dialog, window, |ws, _, event: &PushDialogEvent, window, cx| match event {
             PushDialogEvent::Push { force, remote, tags } => {
                 ws.close_push_window(cx);
@@ -1110,16 +1147,21 @@ impl Workspace {
             }
         });
         self.push_window = Some((handle, subscription));
+        true
     }
 
+    /// Closes the Push window, or keeps one on its way from staying open.
     fn close_push_window(&mut self, cx: &mut App) {
         self.diff_return = None;
+        self.push_opening = None;
         if let Some((handle, _)) = self.push_window.take() {
             tool_window::close(handle, cx);
         }
     }
 
+    /// Closes the Merge window, or keeps one on its way from staying open.
     fn close_merge_window(&mut self, cx: &mut App) {
+        self.merge_opening = None;
         if let Some((handle, _, _)) = self.merge_window.take() {
             tool_window::close(handle, cx);
         }

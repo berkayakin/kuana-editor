@@ -542,8 +542,14 @@ fn main() {
             })
             .detach();
         }
+        // Paths from other apps (a Finder launch's documents are already here,
+        // a second launch's come later) open in the first window once it's
+        // open: windows open on the next turn of the event loop, and one
+        // looked for before that would be another window.
+        let (first_opened, first_open) = futures::channel::oneshot::channel::<()>();
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;
+            first_open.await.ok();
             while let Some(urls) = open_rx.next().await {
                 let paths = cli::paths_from_urls(&urls);
                 match (urls.is_empty(), paths.is_empty()) {
@@ -657,6 +663,7 @@ fn main() {
         // The window opens on the next turn of the event loop.
         cx.spawn(async move |cx| {
             let first = first.await;
+            first_opened.send(()).ok();
             cx.update(|cx| {
                 match first {
                     Some(window) => {

@@ -148,6 +148,8 @@ mod opening_tests;
 mod saving_tests;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod tool_window_tests;
 use self::{
     file_tree::*,
     opening::TabMode,
@@ -1058,6 +1060,13 @@ pub struct Workspace {
     /// file it merges. Closed with this window and on a project change.
     push_window: Option<(WindowHandle<ToolWindow<PushDialog>>, Subscription)>,
     merge_window: Option<(WindowHandle<ToolWindow<crate::merge_view::MergeView>>, PathBuf, Subscription)>,
+    /// A Push or Merge window asked for and not open yet (a window opens on the
+    /// next turn of the event loop), by the number it was asked with
+    /// (`tool_windows_asked`): a repeated request waits for it, and one closed or
+    /// superseded meanwhile is closed as soon as it opens.
+    push_opening: Option<usize>,
+    merge_opening: Option<(usize, PathBuf)>,
+    tool_windows_asked: usize,
     /// The shown Git repository's store (`workspace/repos.rs`): the Commit
     /// view, branch, log and Git operations are its.
     git: Entity<GitStore>,
@@ -1567,6 +1576,9 @@ impl Workspace {
             diff_return: None,
             push_window: None,
             merge_window: None,
+            push_opening: None,
+            merge_opening: None,
+            tool_windows_asked: 0,
             primary_git: git.clone(),
             repos: Vec::new(),
             merged_git: Default::default(),
