@@ -621,7 +621,14 @@ fn perform(dir: &Path, op: GitOp, status: &RepoStatus) -> Result<Outcome, String
                 git::Pulled::Diverged { branch, upstream, ahead, behind } => Outcome::Diverged { branch, upstream, ahead, behind },
             });
         }
-        GitOp::Fetch => git::fetch(dir).map(|_| Some("Fetched all remotes".into())),
+        GitOp::Fetch => git::fetch(dir).map(|fetched| match fetched.failed.as_slice() {
+            [] => Some("Fetched all remotes".into()),
+            failed => {
+                let names: Vec<&str> = failed.iter().map(|(remote, _)| remote.as_str()).collect();
+                let (_, reason) = &failed[0];
+                Some(format!("Fetched; couldn't reach {}: {reason}", names.join(", ")))
+            }
+        }),
         GitOp::Checkout(branch) => return git::checkout(dir, &branch).map(|s| switched(s, format!("Switched to {}", branch.name))),
         GitOp::CreateBranch(name) => git::create_branch(dir, &name).map(|_| Some(format!("Created and switched to {name}"))),
         GitOp::Init => git::init(dir).map(|_| Some("Initialized a Git repository".into())),

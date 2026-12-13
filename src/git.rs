@@ -1017,8 +1017,31 @@ fn fetched_since(root: &Path, time: SystemTime) -> bool {
     crate::fs::metadata(root.join(crate::fs::from_host(root, path.trim()))).and_then(|m| m.modified()).is_ok_and(|m| m >= time)
 }
 
-pub fn fetch(root: &Path) -> Result<String, String> {
-    run(root, &["fetch", "--all", "--prune"])
+/// Remotes a fetch couldn't reach, with Git's reason, when others worked.
+#[derive(Debug, Default)]
+pub struct Fetched {
+    pub failed: Vec<(String, String)>,
+}
+
+/// Fetches every remote, one at a time: `fetch --all` fails as a whole when
+/// one of them can't be reached (an old fork, a mirror without access) and
+/// doesn't say which, though the others fetched. Fails only when none worked.
+pub fn fetch(root: &Path) -> Result<Fetched, String> {
+    let remotes: Vec<String> = run(root, &["remote"])?.lines().map(str::trim).filter(|r| !r.is_empty()).map(str::to_string).collect();
+    if remotes.is_empty() {
+        return run(root, &["fetch", "--all", "--prune"]).map(|_| Fetched::default());
+    }
+    let mut failed = Vec::new();
+    for remote in &remotes {
+        if let Err(err) = run(root, &["fetch", "--prune", remote]) {
+            failed.push((remote.clone(), err));
+        }
+    }
+    match failed.len() {
+        n if n < remotes.len() => Ok(Fetched { failed }),
+        1 => Err(failed.remove(0).1),
+        _ => Err(failed.iter().map(|(remote, err)| format!("{remote}: {err}")).collect::<Vec<_>>().join("; ")),
+    }
 }
 
 /// The remote branches and where they point, to tell whether a background fetch
@@ -3255,6 +3278,33 @@ u UU N... 100644 100644 100644 100644 f g h conflict.js\0\
         assert_eq!(unpushed_tags(&root, "origin"), Some(vec!["v1.1".to_string()]));
         // A remote that can't be asked: unknown, not "none".
         assert_eq!(unpushed_tags(&root, "/nonexistent/kuana.git"), None);
+        for dir in [&root, &remote] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn fetch_survives_an_unreachable_remote() {
+        if !is_available() {
+            return;
+        }
+        let root = test_repo("fetch-remotes");
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        stage(&root, &["a.txt".into()]).unwrap();
+        commit(&root, "first", false).unwrap();
+        let remote = root.with_extension("remote.git");
+        let _ = std::fs::remove_dir_all(&remote);
+        run(&root, &["init", "--bare", "--quiet", remote.to_str().unwrap()]).unwrap();
+        add_remote(&root, "origin", remote.to_str().unwrap()).unwrap();
+        push(&root, Some(("origin", "main")), false).unwrap();
+        assert!(fetch(&root).unwrap().failed.is_empty());
+        // One remote gone: the others still fetch, and it's named.
+        add_remote(&root, "gone", "/nonexistent/kuana.git").unwrap();
+        let fetched = fetch(&root).unwrap();
+        assert_eq!(fetched.failed.iter().map(|(r, _)| r.as_str()).collect::<Vec<_>>(), ["gone"]);
+        // None reachable: an error.
+        remove_remote(&root, "origin").unwrap();
+        assert!(fetch(&root).is_err());
         for dir in [&root, &remote] {
             let _ = std::fs::remove_dir_all(dir);
         }
