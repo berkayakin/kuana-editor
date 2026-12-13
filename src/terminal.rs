@@ -557,6 +557,11 @@ impl TerminalView {
             self.input(&if windows_shell { b"\x1b" } else { b"\x15" }[..], cx);
             return;
         }
+        if let Some(bytes) = mac_line_editing(keystroke, self.mode()) {
+            cx.stop_propagation();
+            self.input(bytes, cx);
+            return;
+        }
         let option_as_meta = Settings::get(cx).terminal_option_as_meta == Some(true);
         if let Some(bytes) = escape_for(keystroke, self.mode(), option_as_meta) {
             cx.stop_propagation();
@@ -2075,6 +2080,38 @@ fn palette(theme: &Theme, index: usize) -> Option<Rgb> {
 
 /// The bytes a key sends, for keys that aren't plain text. None for text
 /// (handled by the input handler) and for ⌘ shortcuts.
+/// macOS's text-editing keys at a shell prompt, as Terminal.app, iTerm2's
+/// "Natural Text Editing" and VS Code send them: ⌘←/⌘→ go to the start and
+/// end of the line (Ctrl+A/E), ⌘⌦ deletes to its end (Ctrl+K), and ⌥←/⌥→/⌥⌦
+/// move or delete by word (Meta+B/F/D) whether or not Option is Meta. Programs
+/// on the alternate screen (vim, less, htop) get the xterm sequences for ⌥
+/// instead, which they understand as Alt+arrow. Elsewhere Home/End and
+/// Ctrl+arrows already do this.
+fn mac_line_editing(keystroke: &gpui::Keystroke, mode: TermMode) -> Option<&'static [u8]> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let m = keystroke.modifiers;
+    let key = keystroke.key.as_str();
+    if m == Modifiers::command() {
+        return match key {
+            "left" | "home" => Some(b"\x01"),
+            "right" | "end" => Some(b"\x05"),
+            "delete" => Some(b"\x0b"),
+            _ => None,
+        };
+    }
+    if m == Modifiers::alt() && !mode.contains(TermMode::ALT_SCREEN) {
+        return match key {
+            "left" => Some(b"\x1bb"),
+            "right" => Some(b"\x1bf"),
+            "delete" => Some(b"\x1bd"),
+            _ => None,
+        };
+    }
+    None
+}
+
 fn escape_for(keystroke: &gpui::Keystroke, mode: TermMode, option_as_meta: bool) -> Option<Cow<'static, [u8]>> {
     let m = keystroke.modifiers;
     if m.platform {
@@ -2502,6 +2539,29 @@ mod tests {
             assert_eq!(keys_with("alt-left", on).unwrap(), b"\x1b[1;3D");
             assert_eq!(keys_with("alt-backspace", on).unwrap(), b"\x1b\x7f");
             assert_eq!(keys_with("alt-enter", on).unwrap(), b"\x1b\r");
+        }
+    }
+
+    #[test]
+    fn mac_line_editing_keys() {
+        let send = |source: &str, mode: TermMode| {
+            mac_line_editing(&gpui::Keystroke::parse_with_os(source, crate::keymap::host_os()).unwrap(), mode)
+        };
+        let none = TermMode::empty();
+        if cfg!(target_os = "macos") {
+            assert_eq!(send("cmd-left", none), Some(&b"\x01"[..]));
+            assert_eq!(send("cmd-right", none), Some(&b"\x05"[..]));
+            assert_eq!(send("cmd-delete", none), Some(&b"\x0b"[..]));
+            assert_eq!(send("alt-left", none), Some(&b"\x1bb"[..]));
+            assert_eq!(send("alt-right", none), Some(&b"\x1bf"[..]));
+            assert_eq!(send("alt-delete", none), Some(&b"\x1bd"[..]));
+            // Full-screen programs see Alt+arrow; selection keys aren't the shell's.
+            assert_eq!(send("alt-left", TermMode::ALT_SCREEN), None);
+            assert_eq!(send("cmd-left", TermMode::ALT_SCREEN), Some(&b"\x01"[..]));
+            assert_eq!(send("cmd-shift-left", none), None);
+            assert_eq!(send("alt-shift-left", none), None);
+        } else {
+            assert_eq!(send("alt-left", none), None);
         }
     }
 
