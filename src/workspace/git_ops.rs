@@ -198,7 +198,16 @@ impl Workspace {
         // A window opens on the next turn of the event loop. Not wanted by then
         // (closed, superseded, or this window gone), it closes again.
         cx.spawn(async move |this, cx| {
-            let Some(handle) = opening.await else { return };
+            let Some(handle) = opening.await else {
+                // It failed to open (logged): ask again next time.
+                this.update(cx, |ws, _| {
+                    if ws.merge_opening.as_ref().is_some_and(|(opening, _)| *opening == asked) {
+                        ws.merge_opening = None;
+                    }
+                })
+                .ok();
+                return;
+            };
             let kept = this.update_in(cx, move |ws, window, cx| ws.merge_window_opened(asked, handle, path, rel, file, window, cx));
             if !kept.unwrap_or(false) {
                 cx.update(|cx| tool_window::close(handle, cx));
@@ -1105,7 +1114,16 @@ impl Workspace {
         // A window opens on the next turn of the event loop. Not wanted by then
         // (closed, or this window gone), it closes again.
         cx.spawn(async move |this, cx| {
-            let Some(handle) = opening.await else { return };
+            let Some(handle) = opening.await else {
+                // It failed to open (logged): ask again next time.
+                this.update(cx, |ws, _| {
+                    if ws.push_opening == Some(asked) {
+                        ws.push_opening = None;
+                    }
+                })
+                .ok();
+                return;
+            };
             let kept = this.update_in(cx, move |ws, window, cx| ws.push_window_opened(asked, handle, window, cx));
             if !kept.unwrap_or(false) {
                 cx.update(|cx| tool_window::close(handle, cx));
