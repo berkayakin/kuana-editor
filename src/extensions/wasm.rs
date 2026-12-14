@@ -473,9 +473,18 @@ pub(super) fn forget_compiled(dir: &Path) {
     }
 }
 
+/// WASI for an extension's code. `wasi:cli/exit`'s `exit-with-code` is
+/// unstable in wasmtime and left out by default, but newer wasi-libc imports
+/// it, so code built with it (C# 1.3.0) wouldn't link without it.
+pub(super) fn add_wasi<T: WasiView>(linker: &mut Linker<T>) -> Result<(), String> {
+    let mut options = wasmtime_wasi::p2::bindings::sync::LinkOptions::default();
+    options.cli_exit_with_code(true);
+    wasmtime_wasi::p2::add_to_linker_with_options_sync(linker, &options).map_err(|e| e.to_string())
+}
+
 static LINKER: LazyLock<Result<Linker<State>, String>> = LazyLock::new(|| {
     let mut linker = Linker::new(&ENGINE);
-    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
+    add_wasi(&mut linker)?;
     Extension::add_to_linker::<State, HasSelf<State>>(&mut linker, |state| state).map_err(|e| e.to_string())?;
     Ok(linker)
 });
@@ -1449,5 +1458,28 @@ mod tests {
         unpack(&download, &work.join("file"), &work, DownloadedFileType::Uncompressed).unwrap();
         assert!(work.join("file").is_file());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Code built with a newer wasi-libc (the C# extension's 1.3.0) imports
+    /// `exit-with-code`, which wasmtime leaves out unless asked.
+    #[test]
+    fn links_wasi_exit_with_code() {
+        let name = |text: &str| [&[text.len() as u8][..], text.as_bytes()].concat();
+        // (component (import "wasi:cli/exit@0.2.12" (instance
+        //   (export "exit-with-code" (func (param "status-code" u8))))))
+        let instance_type = [
+            &[0x42, 2, 0x01, 0x40, 1][..],
+            &name("status-code"),
+            &[0x7d, 0x01, 0x00, 0x04, 0x00],
+            &name("exit-with-code"),
+            &[0x01, 0x00],
+        ]
+        .concat();
+        let types = [&[1][..], &instance_type].concat();
+        let imports = [&[1, 0x00][..], &name("wasi:cli/exit@0.2.12"), &[0x05, 0x00]].concat();
+        let section = |id: u8, body: &[u8]| [&[id, body.len() as u8][..], body].concat();
+        let component = [EMPTY_COMPONENT, &section(7, &types), &section(10, &imports)].concat();
+        let component = WasmComponent::new(&ENGINE, &component).unwrap();
+        LINKER.as_ref().unwrap().instantiate_pre(&component).unwrap();
     }
 }

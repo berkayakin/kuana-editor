@@ -434,7 +434,7 @@ pub fn quitting() {
 fn linker(api: Api) -> Result<&'static Linker<HostState>, String> {
     fn with(add: impl FnOnce(&mut Linker<HostState>) -> wasmtime::Result<()>) -> Result<Linker<HostState>, String> {
         let mut linker = Linker::new(&ENGINE);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
+        wasm::add_wasi(&mut linker)?;
         add(&mut linker).map_err(|e| e.to_string())?;
         Ok(linker)
     }
