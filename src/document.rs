@@ -575,11 +575,17 @@ impl Document {
     /// language's tree too); then one edit from the first change to the
     /// last, which what follows the text and soft wrap still see as the
     /// changes they are.
+    ///
+    /// Language servers get the whole text, not the changes: a server
+    /// told the file changed on disk may read it again itself (csharp-ls
+    /// does, open or not), and changes on top of the new text would land
+    /// twice. The whole text is right whatever the server did.
     fn take_changes(&mut self, changes: Changes, selections: &[Selection]) {
         /// Edits times trees at most for a reload taken change by change.
         const ONE_BY_ONE: usize = 2_000;
         let Changes { edits, span } = changes;
         let (Some(first), Some(last)) = (edits.first(), edits.last()) else { return };
+        self.lsp_changes.mark_full();
         if edits.len() * self.syntax.tree_count().max(1) <= ONE_BY_ONE {
             self.edit(edits, selections, EditKind::Other);
             return;
@@ -3343,9 +3349,9 @@ mod tests {
         assert!(reload_to(&mut doc, "use x;\nfn a() {\n    two(1);\n}\n", &caret));
         assert!(!doc.is_dirty());
         assert!(doc.syntax().tree().is_some_and(|t| !t.root_node().has_error()), "parsed again from the edited tree");
-        // The edits reach language servers as edits.
+        // Language servers get the whole text: one may have read the file itself.
         let sent = doc.take_lsp_changes();
-        assert!(!sent.full && sent.changes.len() == 2, "{sent:?}");
+        assert!(sent.full && sent.changes.is_empty(), "{sent:?}");
 
         assert_eq!(doc.undo(), Some(caret.to_vec()));
         assert_eq!(doc.rope().to_string(), "fn a() {\n    two();\n}\n");
@@ -3520,9 +3526,9 @@ mod tests {
         }
         assert_eq!(lines.len(), doc.line_count());
         assert_eq!(lines[5..], [Some(4), Some(5), Some(6), Some(7)]);
-        // Saved; the server gets the edits; undo brings back the text before.
+        // Saved; the server gets the whole text; undo brings back the text before.
         assert!(!doc.is_dirty());
-        assert_eq!(doc.take_lsp_changes().changes.len(), 3);
+        assert!(doc.take_lsp_changes().full);
         doc.undo();
         assert_eq!(doc.rope().to_string(), old);
     }
