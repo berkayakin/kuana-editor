@@ -10,7 +10,7 @@ license = "MIT OR Apache-2.0"
 
 [package]
 name = "kuana"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 # GPUI 0.3 uses `str::trim_prefix`; older toolchains fail deep in its macros.
 rust-version = "1.100"
