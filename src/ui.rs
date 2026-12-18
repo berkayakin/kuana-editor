@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyView, App, Context, Div, Entity, Focusable, Hsla, IntoElement, ParentElement, Pixels,
-    Img, Render, SharedString, Stateful, Styled, Window, div, img, prelude::*, px, svg,
+    Easing, Img, Render, SharedString, Stateful, Styled, TimedTransformation, Transformation, Window, div, img, prelude::*, px, svg,
 };
 
 use std::time::{Duration, Instant};
@@ -779,6 +779,20 @@ pub fn one_line<E: Styled>(el: E) -> E {
 
 pub fn icon_el(icon: Icon, size: Pixels, color: Hsla) -> impl IntoElement {
     svg().path(icon.path()).size(size).flex_shrink_0().text_color(color)
+}
+
+/// An icon that fades between 35% and full opacity and back once per
+/// `period`, for something that keeps going (an agent at work). GPUI moves it
+/// in the scene it already has instead of redrawing the view each frame, so a
+/// pulse that lasts minutes costs next to nothing; an element's
+/// `with_animation` would re-render the whole view at the display's rate.
+pub fn pulsing_icon(icon: Icon, size: Pixels, color: Hsla, period: Duration) -> impl IntoElement {
+    let pulse = TimedTransformation::new(period)
+        .from(Transformation::alpha(0.35))
+        .to(Transformation::alpha(1.))
+        .with_easing(Easing::EaseInOut)
+        .alternate();
+    svg().path(icon.path()).size(size).flex_shrink_0().text_color(color).with_timed_transformation(pulse)
 }
 
 /// A rounded text field wrapping a single-line editor.

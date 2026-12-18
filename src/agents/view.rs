@@ -6,12 +6,12 @@
 //! (opening files and diffs, attaching context, reviewing changes) go out
 //! as [`SessionViewEvent`]s.
 
-use std::{collections::HashMap, collections::HashSet, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::HashMap, collections::HashSet, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions,
-    Animation, AnimationExt as _, div, list, prelude::FluentBuilder as _, pulsating_between, px, relative,
+    div, list, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::session::{ContextItem, Session, SessionEvent, State};
@@ -21,7 +21,7 @@ use crate::{
     editor::Editor,
     markdown_preview::{self, Block, CodeAction, Draw, Inline},
     theme::Theme,
-    ui::{HoverFill as _, icon_button, icon_el, tooltip_view},
+    ui::{HoverFill as _, icon_button, icon_el, pulsing_icon, tooltip_view},
 };
 
 actions!(agents, [SendMessage, StopAgent, AcceptSuggestion]);
@@ -1456,16 +1456,11 @@ impl SessionView {
                     .text_size(px(12.5 * self.scale))
                     .text_color(theme.text_dim)
                     .child({
-                        let spark = div().child(icon_el(Icon::Sparkle, px(13.), theme.accent.into()));
                         // A slow pulse while the agent works (still with reduced effects).
                         if session.state == State::Running && !theme.reduce_effects {
-                            spark
-                                .with_animation("agent-working", Animation::new(std::time::Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 1.)), |el, t| {
-                                    el.opacity(t)
-                                })
-                                .into_any_element()
+                            pulsing_icon(Icon::Sparkle, px(13.), theme.accent.into(), Duration::from_millis(1600)).into_any_element()
                         } else {
-                            spark.into_any_element()
+                            icon_el(Icon::Sparkle, px(13.), theme.accent.into()).into_any_element()
                         }
                     })
                     .child(status),
@@ -1893,11 +1888,7 @@ impl SessionView {
             .map(|el| match level {
                 // Listening: a ring as loud as the voice.
                 Some(level) if !finishing => el.border_2().border_color(accent.alpha(0.25 + 0.75 * level)).child(icon_el(Icon::Mic, px(15.), accent)),
-                Some(_) => el.child(
-                    div()
-                        .child(icon_el(Icon::Mic, px(15.), accent))
-                        .with_animation("mic-finishing", Animation::new(std::time::Duration::from_millis(900)).repeat().with_easing(pulsating_between(0.35, 1.)), |el, t| el.opacity(t)),
-                ),
+                Some(_) => el.child(pulsing_icon(Icon::Mic, px(15.), accent, Duration::from_millis(900))),
                 None => el.child(icon_el(Icon::Mic, px(15.), theme.text_dim.into())),
             })
             .hover_fill(rest, hover)
