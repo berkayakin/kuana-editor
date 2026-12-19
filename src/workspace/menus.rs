@@ -1174,6 +1174,7 @@ impl Workspace {
             ToastButton::Reconnect => self.connecting.is_none() && self.primary_folder().and_then(kuana_core::remote::connection::host_of).is_some_and(|h| kuana_core::remote::connection::connected(&h).is_none()),
             ToastButton::OpenInDevContainer => self.connecting.is_none() && self.primary_folder().is_some_and(|r| !crate::fs::is_remote(r)),
             ToastButton::ShowAgents => true,
+            ToastButton::AlwaysUseLanguage => self.always_language.is_some(),
         }
     }
 
@@ -1192,6 +1193,7 @@ impl Workspace {
             ToastButton::InstallExtension(id) => self.install_suggested_extension(id, cx),
             ToastButton::Reconnect => self.reconnect(window, cx),
             ToastButton::OpenInDevContainer => self.open_in_dev_container(&OpenInDevContainer, window, cx),
+            ToastButton::AlwaysUseLanguage => self.always_use_language(cx),
             ToastButton::ShowAgents => {
                 if !self.view_shown(SidebarMode::Agents) {
                     self.toggle_agents(&ToggleAgents, window, cx);

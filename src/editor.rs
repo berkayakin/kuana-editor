@@ -1416,10 +1416,41 @@ impl Editor {
     /// Extensions changed: the file may have a language now, or a grammar
     /// for it. True when it was parsed again.
     pub fn refresh_language(&mut self, cx: &mut Context<Self>) -> bool {
+        self.detect_language(true, cx)
+    }
+
+    /// Settings changed (`file_types`): the file may have another language.
+    /// True when it does now.
+    pub fn redetect_language(&mut self, cx: &mut Context<Self>) -> bool {
+        self.detect_language(false, cx)
+    }
+
+    /// Picked with Select Language: the file keeps it until it gets another
+    /// path.
+    pub fn choose_language(&mut self, language: crate::syntax::Language, cx: &mut Context<Self>) {
+        self.doc.as_mut(cx).language_chosen = true;
+        if language != self.doc.read(cx).language {
+            self.use_language(language, cx);
+        }
+    }
+
+    /// `reparse_extension`: parse a file in an extension's language again
+    /// even when its language is the same (its grammar may be new).
+    fn detect_language(&mut self, reparse_extension: bool, cx: &mut Context<Self>) -> bool {
         let Some(path) = self.doc.read(cx).path.clone().filter(|_| self.is_loaded()) else { return false };
-        let language = crate::syntax::Language::from_path(&path);
-        if language == self.doc.read(cx).language && language.extension().is_none() {
+        let doc = self.doc.read(cx);
+        let language = if doc.language_chosen { doc.language } else { crate::syntax::Language::from_path(&path) };
+        if language == doc.language && !(reparse_extension && language.extension().is_some()) {
             return false;
+        }
+        self.use_language(language, cx);
+        true
+    }
+
+    fn use_language(&mut self, language: crate::syntax::Language, cx: &mut Context<Self>) {
+        if language != self.doc.read(cx).language {
+            // The old language's servers let the file go (`servers_follow_language`).
+            self.doc.as_mut(cx).clear_all_server_diagnostics();
         }
         self.doc.as_mut(cx).set_language(language);
         self.highlight_cache = None;
@@ -1427,7 +1458,6 @@ impl Editor {
         self.linted_version = None;
         self.schedule_lint(Duration::ZERO, cx);
         cx.notify();
-        true
     }
 
     /// The project's trust changed: ESLint may run now, or must stop.

@@ -289,7 +289,7 @@ impl Workspace {
         self.refresh_extension_views(cx);
         for editor in self.shown_editors(cx) {
             if editor.update(cx, |e, cx| e.refresh_language(cx)) {
-                self.lsp.update(cx, |s, cx| s.register(&editor, cx));
+                self.servers_follow_language(&editor, cx);
             }
         }
         if let Some(message) = cx.global::<extensions::ExtensionsChanged>().message.clone() {

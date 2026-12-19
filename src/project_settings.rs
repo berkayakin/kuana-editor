@@ -33,7 +33,7 @@ pub const DIR: &str = ".kuana";
 pub const FILE: &str = ".kuana/settings.json";
 
 /// Top-level keys a project file may set besides the editor options.
-pub const PROJECT_KEYS: &[&str] = &["languages", "language_servers", "lsp", "formatters", "run_configurations"];
+pub const PROJECT_KEYS: &[&str] = &["languages", "file_types", "language_servers", "lsp", "formatters", "run_configurations"];
 
 /// What a folder's settings file held when it was last read.
 struct Layer {
@@ -93,6 +93,7 @@ pub fn parse(text: &str) -> (Option<Settings>, Vec<String>) {
     match Settings::from_value_reporting(value) {
         Ok((settings, invalid)) => {
             problems.extend(invalid);
+            problems.extend(crate::file_types::unknown_languages(&settings.file_types));
             (Some(settings), problems)
         }
         Err(err) => {
@@ -106,6 +107,17 @@ pub fn parse(text: &str) -> (Option<Settings>, Vec<String>) {
 /// outermost folder's first. In folders that aren't trusted, editor options
 /// only.
 pub fn layers(path: &Path) -> Vec<Arc<Settings>> {
+    layers_with_dirs(path).into_iter().map(|(_, settings)| settings).collect()
+}
+
+/// `layers`, each with the folder whose `.kuana` holds it.
+pub fn layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+    read_folders_above(path);
+    known_layers_with_dirs(path)
+}
+
+/// Reads the settings files of the folders above `path` not read yet.
+fn read_folders_above(path: &Path) {
     let unread: Vec<&Path> = {
         let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
         path.ancestors().filter(|dir| !layers.contains_key(*dir)).collect()
@@ -116,19 +128,43 @@ pub fn layers(path: &Path) -> Vec<Arc<Settings>> {
         // Another thread may have read it meanwhile, maybe since it changed.
         layers.entry(dir).or_insert(layer);
     }
+}
+
+/// `layers_with_dirs` from the folders read already, reading none: for
+/// what runs over many files (`Language::from_path` in scans), which would
+/// otherwise make every folder one `refresh` checks.
+fn known_layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+    let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
     let mut found = Vec::new();
     for dir in path.ancestors() {
         if let Some(settings) = layers.get(dir).and_then(|layer| layer.settings.as_ref()) {
-            found.push(if crate::trust::is_trusted(dir) { settings.clone() } else { Arc::new(restricted(settings)) });
+            let settings = if crate::trust::is_trusted(dir) { settings.clone() } else { Arc::new(restricted(settings)) };
+            found.push((dir.to_path_buf(), settings));
         }
     }
     found.reverse();
     found
 }
 
-/// What applies before a folder is trusted: editor options.
+/// `known_layers_with_dirs` for `file_types` alone, which apply before trust
+/// too: no restricted copy for each call (scans make one per file).
+pub fn known_file_type_layers(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+    let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut found: Vec<_> =
+        path.ancestors().filter_map(|dir| Some((dir.to_path_buf(), layers.get(dir)?.settings.clone()?))).collect();
+    found.reverse();
+    found
+}
+
+/// What applies before a folder is trusted: editor options and files'
+/// languages.
 fn restricted(settings: &Settings) -> Settings {
-    Settings { editor: settings.editor.clone(), languages: settings.languages.clone(), ..Settings::default() }
+    Settings {
+        editor: settings.editor.clone(),
+        languages: settings.languages.clone(),
+        file_types: settings.file_types.clone(),
+        ..Settings::default()
+    }
 }
 
 /// Reads again the files that changed (or appeared, or went) since they were
@@ -165,15 +201,20 @@ pub const TEMPLATE: &str = r#"// Kuana settings for this project, shared by ever
 //
 // Editor options ("tab_size", "hard_tabs", "soft_wrap", "format_on_save",
 // "rulers", "trim_trailing_whitespace", "insert_final_newline", …),
-// "languages", "language_servers", "lsp", "formatters" and
+// "languages", "file_types", "language_servers", "lsp", "formatters" and
 // "run_configurations" work here, written as in settings.json. Until the
-// project is trusted, only editor options and "languages" apply.
+// project is trusted, only editor options, "languages" and "file_types" apply.
 {
   // "tab_size": 2,
   // "format_on_save": true,
 
   // "languages": {
   //   "Python": { "tab_size": 4, "rulers": [88] }
+  // },
+
+  // Languages for files by extension, name or path ("/" is this folder).
+  // "file_types": {
+  //   "Markdown": ["/docs/**/*.txt"]
   // },
 
   // "formatters": {

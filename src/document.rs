@@ -188,6 +188,9 @@ pub struct Document {
     rope: Rope,
     pub path: Option<PathBuf>,
     pub language: Language,
+    /// The language was picked for this file (Select Language), so it stays
+    /// when settings or extensions change; a new path drops it.
+    pub language_chosen: bool,
     syntax: Syntax,
     version: u64,
     /// The undo history's position (`history_position`) when the text was
@@ -394,7 +397,7 @@ impl Document {
         let text = encoding::to_lf(text);
         let rope = Rope::from_str(&text);
         let language = match path.as_deref() {
-            Some(path) if !large => Language::from_path(path),
+            Some(path) if !large => detect_language(path),
             _ => Language::PlainText,
         };
         let (syntax, parsed) = match budget {
@@ -408,6 +411,7 @@ impl Document {
             rope,
             path,
             language,
+            language_chosen: false,
             syntax,
             version: 0,
             saved_at: Some(0),
@@ -509,8 +513,9 @@ impl Document {
     }
 
     pub fn set_path(&mut self, path: PathBuf) {
-        let language = Language::from_path(&path);
+        let language = detect_language(&path);
         self.path = Some(path);
+        self.language_chosen = false;
         if language != self.language {
             self.set_language(language);
         }
@@ -1536,6 +1541,15 @@ impl Document {
         self.merge_diagnostics();
     }
 
+    /// Drops every server's diagnostics (the file is another language now,
+    /// for other servers).
+    pub fn clear_all_server_diagnostics(&mut self) {
+        if !self.lsp_diagnostics.is_empty() {
+            self.lsp_diagnostics.clear();
+            self.merge_diagnostics();
+        }
+    }
+
     /// Drops a server's diagnostics (it stopped or restarted).
     pub fn clear_server_diagnostics(&mut self, server: &str) {
         let before = self.lsp_diagnostics.len();
@@ -2529,6 +2543,14 @@ fn shift_diagnostics(diagnostics: &mut Vec<Diagnostic>, patch: &Patch) {
         d.range = moved(d.range.start, delta)..moved(d.range.end, delta);
         true
     });
+}
+
+
+/// A file's language, its project settings files read first so their
+/// `file_types` count (`Language::from_path` reads none itself).
+fn detect_language(path: &Path) -> Language {
+    crate::project_settings::layers(path);
+    Language::from_path(path)
 }
 
 #[cfg(test)]
