@@ -91,6 +91,7 @@ and theme colors.
 | `terminal_shell_integration` | `true` | zsh, bash and fish mark each command: how it ended at the terminal's edge, jumping between commands, copying one's output, links relative to the shell's folder; Settings → Terminal. New terminals only |
 | `run_configurations` | | `[{ "name", "command", "cwd" }]` added to Run…; see [Run and test](run-and-debug.md#run-and-test) |
 | `formatters` | | per language: `"language_server"`, a command reading stdin and writing stdout (`{file}` is the path), or `false` |
+| `file_types` | | per language, by the name in the status bar: files it takes besides the ones its own extensions give it. Each entry is an extension or file name (`"env"`, `"Jenkinsfile"`), a glob over the name (`"Dockerfile*"`), or, with a `/`, a glob over the path, in any folder unless it starts with `/` or `**` (`"templates/*.html"`; `*` stays within a folder, `**` crosses them). Case is ignored. A match goes over the languages' own extensions; when several do, the longest pattern wins. **Select Language** (the status bar's language, or ⌘K M / Ctrl+K M in the VS Code and Zed keymaps) changes one open file's language, and its **Always** adds an entry here |
 | `trust_all_projects` | `false` | run language servers, formatters and project tools in every folder without asking; see [Project trust](#project-trust) |
 | `native_grammars` | `false` | compile extensions' grammars to native code with your C compiler instead of WebAssembly (only for extensions installed from a folder in a trusted folder) |
 | `auto_update` | `true` | download new releases in the background; see [Releases and updates](install.md#updates) |
@@ -150,8 +151,8 @@ project's for files under it. Saving the file applies it, and so does a change f
 (a checkout, a pull).
 
 It takes the editor options (`tab_size`, `hard_tabs`, `soft_wrap`, `format_on_save`, `rulers`,
-`trim_trailing_whitespace`, `insert_final_newline`, …), `languages`, `language_servers`, `lsp`,
-`formatters` and `run_configurations`, written as in `settings.json`. Everything else (theme,
+`trim_trailing_whitespace`, `insert_final_newline`, …), `languages`, `file_types`,
+`language_servers`, `lsp`, `formatters` and `run_configurations`, written as in `settings.json`. Everything else (theme,
 fonts, keymap, Vim mode, auto-save…) stays yours; such keys are reported and ignored.
 
 - Editor options resolve per file: built-in defaults, then your top-level options, then your
@@ -161,8 +162,10 @@ fonts, keymap, Vim mode, auto-save…) stays yours; such keys are reported and i
 - `language_servers` and `formatters` entries replace yours for the same language; `lsp`
   settings and initialization options merge key by key (a project's `binary` replaces yours);
   the project's `run_configurations` are listed before yours, their `cwd` relative to the project.
-- Until you [trust](#project-trust) the project, only its editor options and `languages` apply:
-  the rest names programs to run.
+- `file_types` go over yours, a subfolder's over the project's; a path pattern starting with `/`
+  starts at the folder holding `.kuana`.
+- Until you [trust](#project-trust) the project, only its editor options, `languages` and
+  `file_types` apply: the rest names programs to run.
 
 ```jsonc
 // .kuana/settings.json

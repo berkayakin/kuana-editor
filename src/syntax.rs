@@ -68,10 +68,14 @@ impl Language {
         all
     }
 
-    /// An extension's language naming this very file, else the language
-    /// whose suffix for it is longest (an extension's `blade.php` over the
-    /// built-in `php`), a built-in one on a tie.
+    /// The language the `file_types` setting gives the file, else an
+    /// extension's language naming this very file, else the language whose
+    /// suffix for it is longest (an extension's `blade.php` over the built-in
+    /// `php`), a built-in one on a tie.
     pub fn from_path(path: &Path) -> Self {
+        if let Some(language) = crate::file_types::language_for(path) {
+            return language;
+        }
         if let Some(ix) = crate::extensions::language_for_file_name(path) {
             return Language::Extension(ix);
         }

@@ -9,6 +9,9 @@ Everything Kuana does, in one list. Each area has its own page with the details.
   popular ones (C and C++, Java, Kotlin, Swift, C#, Ruby, Emmet and over 40 more) install from
   **Settings → Extensions → Available**, and opening a file one of them covers
   (a `.sql` file, a `Makefile`) offers to install it
+- Any file in any language: the `file_types` setting maps extensions, names and path globs to
+  languages (in a project's settings too), and **Select Language** (the status bar's language)
+  changes one file's; see [Settings](settings.md)
 - Linting off the main thread:
   - **JavaScript** — syntax errors plus `no-unused-vars`, `no-undef`, `no-const-assign`,
     `no-dupe-keys`, `eqeqeq`, `use-isnan`, `no-cond-assign`, `no-debugger`, `no-var` (built on oxc)

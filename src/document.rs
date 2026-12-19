@@ -188,6 +188,9 @@ pub struct Document {
     rope: Rope,
     pub path: Option<PathBuf>,
     pub language: Language,
+    /// The language was picked for this file (Select Language), so it stays
+    /// when settings or extensions change; a new path drops it.
+    pub language_chosen: bool,
     syntax: Syntax,
     version: u64,
     /// The undo history's position (`history_position`) when the text was
@@ -408,6 +411,7 @@ impl Document {
             rope,
             path,
             language,
+            language_chosen: false,
             syntax,
             version: 0,
             saved_at: Some(0),
@@ -511,6 +515,7 @@ impl Document {
     pub fn set_path(&mut self, path: PathBuf) {
         let language = Language::from_path(&path);
         self.path = Some(path);
+        self.language_chosen = false;
         if language != self.language {
             self.set_language(language);
         }

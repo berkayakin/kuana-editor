@@ -45,6 +45,7 @@ mod extensions;
 mod editorconfig;
 mod file_history;
 mod file_icons;
+mod file_types;
 mod find_bar;
 mod fold;
 mod grid;
