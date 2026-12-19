@@ -1301,6 +1301,7 @@ pub fn reload_if_changed(cx: &mut App) -> Vec<String> {
         problems.extend(invalid);
         if let Some(settings) = settings {
             problems.extend(unknown_key_problems());
+            problems.extend(crate::file_types::unknown_languages(&settings.file_types).into_iter().map(|p| format!("settings.json: {p}")));
             let old = Settings::get(cx);
             let theme_changed = (&settings.theme, &settings.light_theme, &settings.dark_theme) != (&old.theme, &old.light_theme, &old.dark_theme);
             let icons_changed = settings.icon_theme != Settings::get(cx).icon_theme;

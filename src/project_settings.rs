@@ -93,6 +93,7 @@ pub fn parse(text: &str) -> (Option<Settings>, Vec<String>) {
     match Settings::from_value_reporting(value) {
         Ok((settings, invalid)) => {
             problems.extend(invalid);
+            problems.extend(crate::file_types::unknown_languages(&settings.file_types));
             (Some(settings), problems)
         }
         Err(err) => {
@@ -132,7 +133,7 @@ fn read_folders_above(path: &Path) {
 /// `layers_with_dirs` from the folders read already, reading none: for
 /// what runs over many files (`Language::from_path` in scans), which would
 /// otherwise make every folder one `refresh` checks.
-pub fn known_layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+fn known_layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
     let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
     let mut found = Vec::new();
     for dir in path.ancestors() {
@@ -141,6 +142,16 @@ pub fn known_layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
             found.push((dir.to_path_buf(), settings));
         }
     }
+    found.reverse();
+    found
+}
+
+/// `known_layers_with_dirs` for `file_types` alone, which apply before trust
+/// too: no restricted copy for each call (scans make one per file).
+pub fn known_file_type_layers(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+    let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut found: Vec<_> =
+        path.ancestors().filter_map(|dir| Some((dir.to_path_buf(), layers.get(dir)?.settings.clone()?))).collect();
     found.reverse();
     found
 }

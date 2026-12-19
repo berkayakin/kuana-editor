@@ -580,6 +580,9 @@ fn main() {
         // Before the theme, which may come from an extension, and before any
         // file opens, whose language may too.
         extensions::reload(cx);
+        // Now that every language is known.
+        let unknown = file_types::unknown_languages(&settings::Settings::get(cx).file_types);
+        cx.global_mut::<settings::StartupProblems>().0.extend(unknown.into_iter().map(|p| format!("settings.json: {p}")));
         // Registry extensions update by themselves, as in Zed.
         extensions::updates::init(cx);
         // What extensions' code asks of the UI while it runs (extensions::ui_host).

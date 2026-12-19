@@ -4,8 +4,8 @@
 //! A pattern without `/` names a file: a glob (`Dockerfile*`) or a bare
 //! extension or name (`html`, `Jenkinsfile`, matched like `path_suffixes`).
 //! One with `/` is a glob over the path, in any folder unless it starts with
-//! `/` (the project's folder in its settings, the root in the user's) or
-//! `**`. Matching ignores case, as file names do on macOS and Windows.
+//! `/` (the project's folder in its settings, the root in the user's, of
+//! the file's drive on Windows) or `**`. Matching ignores case, as file names do on macOS and Windows.
 //!
 //! The project settings files above a file win, the innermost first, then
 //! the user's; within one, the longest matching pattern. The user's map is
@@ -13,7 +13,7 @@
 
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Component, Path, PathBuf},
     sync::{LazyLock, Mutex, RwLock},
 };
 
@@ -41,7 +41,7 @@ pub fn language_for(path: &Path) -> Option<Language> {
     if !path.is_absolute() {
         return None;
     }
-    for (dir, settings) in crate::project_settings::known_layers_with_dirs(path).iter().rev() {
+    for (dir, settings) in crate::project_settings::known_file_type_layers(path).iter().rev() {
         if let Some(language) = best(&settings.file_types, path, Some(dir)) {
             return Some(language);
         }
@@ -53,7 +53,7 @@ pub fn language_for(path: &Path) -> Option<Language> {
 /// decide `path`'s language: no project pattern matches it, and no longer
 /// pattern of the user's does.
 pub fn user_entry_decides(path: &Path, kind: &str) -> bool {
-    let project = crate::project_settings::known_layers_with_dirs(path);
+    let project = crate::project_settings::known_file_type_layers(path);
     if project.iter().any(|(dir, s)| s.file_types.values().flatten().any(|p| matches(p, path, Some(dir)))) {
         return false;
     }
@@ -91,13 +91,14 @@ fn matches(pattern: &str, path: &Path, root: Option<&Path>) -> bool {
             false => crate::languages::longest_suffix(&name, &[pattern.to_lowercase()]).is_some(),
         };
     }
-    // Project patterns are relative to the project's folder.
-    let path = match root {
+    // Project patterns are relative to the project's folder; the user's
+    // start at the root, without a drive (`C:`) or share.
+    let path: PathBuf = match root {
         Some(root) => match path.strip_prefix(root) {
-            Ok(relative) => relative,
+            Ok(relative) => relative.to_path_buf(),
             Err(_) => return false,
         },
-        None => path,
+        None => path.components().filter(|c| !matches!(c, Component::Prefix(_))).collect(),
     };
     let text = path.to_string_lossy().replace('\\', "/");
     if pattern.starts_with("**") {
@@ -120,6 +121,16 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
 
 fn compile(pattern: &str) -> Result<GlobMatcher, globset::Error> {
     Ok(GlobBuilder::new(pattern).case_insensitive(true).literal_separator(true).build()?.compile_matcher())
+}
+
+/// Language names no language has, as settings problems. Only once the
+/// extensions' languages are known (not while settings load at startup):
+/// one installed later clears its name's problem at the next reload.
+pub fn unknown_languages(file_types: &FileTypes) -> Vec<String> {
+    let mut problems: Vec<String> =
+        file_types.keys().filter(|name| language_named(name).is_none()).map(|name| format!("file_types: no language is called \"{name}\"")).collect();
+    problems.sort();
+    problems
 }
 
 /// Patterns that aren't valid globs, as settings problems.
@@ -166,6 +177,10 @@ mod tests {
         assert!(matches("/templates/*.html", &file("templates/a.html"), Some(&root)));
         assert!(!matches("/templates/*.html", &file("app/templates/a.html"), Some(&root)));
         assert!(matches("templates/*.html", &file("app/templates/a.html"), Some(&root)));
+        // In the user's, the root (of the file's drive on Windows).
+        let rooted = if cfg!(windows) { Path::new(r"C:\work\notes\a.txt") } else { Path::new("/work/notes/a.txt") };
+        assert!(matches("/work/notes/*.txt", rooted, None));
+        assert!(!matches("/notes/*.txt", rooted, None));
     }
 
     #[test]
@@ -201,5 +216,11 @@ mod tests {
         let problems = problems(&map);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("file_types: \"Markdown\""));
+    }
+
+    #[test]
+    fn unknown_language_names_are_problems() {
+        let map = types(&[("markdown", &["notes/*.txt"]), ("Markdwon", &["*.mdx"])]);
+        assert_eq!(unknown_languages(&map), ["file_types: no language is called \"Markdwon\""]);
     }
 }
