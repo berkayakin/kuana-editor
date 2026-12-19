@@ -777,6 +777,8 @@ fn overrides_for<'a>(settings: &'a Settings, name: &str) -> Option<&'a ThemeOver
 fn with_overrides(mut theme: Theme, settings: &Settings) -> Theme {
     if let Some(o) = overrides_for(settings, &theme.name) {
         set_colors(&mut theme, "", &o.colors, &o.syntax, &mut Vec::new());
+        // As on a theme file's colors.
+        cap_chrome_step(&mut theme);
     }
     theme
 }
@@ -1317,9 +1319,8 @@ mod tests {
         assert_eq!(follow_system_keys(false, DEFAULT_THEME, Appearance::Dark), [("theme", None)]);
     }
 
-    /// A misspelled theme name doesn't change what's shown (settings.json
-    /// reports it), and the right one is applied once it's fixed. The test
-    /// platform's system is light.
+    /// `theme_overrides` color the theme they name, as a theme file
+    /// extending it would, and settings report their mistakes.
     #[gpui::test]
     fn theme_overrides_color_their_theme_only_and_report_mistakes(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
@@ -1327,6 +1328,7 @@ mod tests {
             let settings = Settings::parse(
                 r##"{ "theme_overrides": {
                     "nord": { "syntax": { "preproc": "#123456", "keyword": "#654321" }, "colors": { "background": "#000000", "bakground": "#111111" } },
+                    "dracula": { "colors": { "panel": "#000000" } },
                     "No Such Theme": { "syntax": { "keyword": "blue" } }
                 } }"##,
             )
@@ -1340,6 +1342,11 @@ mod tests {
             assert_eq!(nord.highlight_color(Highlight::from_capture("preproc.directive")), Hsla::from(hex("#123456")));
             assert!(apply_theme("Dracula", cx));
             assert_ne!(Theme::get(cx).background, hex("#000000"), "another theme keeps its colors");
+            // A dark theme's chrome is kept near its background, as with a theme file's colors.
+            let file: ThemeFile = serde_json::from_str(r##"{ "name": "D", "extends": "Dracula", "colors": { "panel": "#000000" } }"##).unwrap();
+            let extended = resolve(&file, &builtins(), &mut Vec::new(), &mut Vec::new()).unwrap();
+            assert_eq!(Theme::get(cx).panel, extended.panel);
+            assert_ne!(extended.panel, hex("#000000"));
 
             let problems = override_problems(&settings, cx);
             assert_eq!(problems.len(), 3, "{problems:?}");
@@ -1349,6 +1356,9 @@ mod tests {
         });
     }
 
+    /// A misspelled theme name doesn't change what's shown (settings.json
+    /// reports it), and the right one is applied once it's fixed. The test
+    /// platform's system is light.
     #[gpui::test]
     fn a_misspelled_theme_for_the_mode_keeps_the_shown_one(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
