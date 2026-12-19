@@ -26,6 +26,21 @@ Gruvbox Light, One Light, Sherbet, Campfire Light, Peach Blossom, Lighthouse, Pi
 and Merlot Light. Their sources in [`assets/themes/`](../assets/themes) use the same format as user themes.
 The ported ones keep their authors' MIT licenses ([credits](../assets/themes/LICENSE)).
 
+### Changing a few colors
+
+To change some of a theme's colors without making a theme, add `theme_overrides` to
+`settings.json`: by theme name, the `colors` and `syntax` a theme file takes (see below). They
+apply as you save, only while that theme is shown; mistakes are reported like settings'.
+
+```jsonc
+"theme_overrides": {
+  "Ember": {
+    "syntax": { "preproc": "#d19a66", "comment": "#8a8f98" },
+    "colors": { "selection": "#3a3f4b" }
+  }
+}
+```
+
 ### Making your own
 
 Put a `.json` file in the themes folder — `~/.config/kuana/themes/` on macOS and Linux
@@ -70,6 +85,9 @@ of the theme picker, with a "did you mean" hint for misspelled keys.
 `attribute`, `escape`. Any tree-sitter capture name works too, for finer colors:
 `"keyword.control"`, `"string.regex"`, `"variable.parameter"`. A capture takes the color of
 the longest part of its name the theme sets (`keyword.control.return` → `keyword.control` →
-`keyword`). Zed themes keep all their syntax colors. Set `"italic_comments": false` for
+`keyword`). Names grammars commonly use that a theme may not set get the nearest kind's color:
+`preproc`, `include`, `conditional`, `repeat`, `exception` as keywords, `enum` and `module` as
+types, `variant` and `symbol` as constants, `variable.special` as `variable_builtin`, `field`
+as a property, `character` as a string. Zed themes keep all their syntax colors. Set `"italic_comments": false` for
 upright comments. Dark themes' chrome (`panel`) is kept within a few steps of lightness from the
 islands (`background`); set `"deep_chrome": true` to keep a darker chrome as written (Onyx and Ember do).

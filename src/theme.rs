@@ -720,41 +720,83 @@ fn resolve(
     if let Some(d) = file.deep_chrome {
         theme.deep_chrome = d;
     }
-    let entries = file
-        .colors
-        .iter()
-        .map(|(k, v)| (k.clone(), v))
-        .chain(file.syntax.iter().map(|(k, v)| (format!("syntax.{k}"), v)));
-    for (key, value) in entries {
-        // Any capture name is a syntax key; only near-misses of the base
-        // names ("syntax.keywrd") are reported.
-        if let Some(name) = key.strip_prefix("syntax.").filter(|_| color_mut(&mut theme, &key).is_none()) {
-            match parse_color(value) {
-                Some(_) if !name.contains('.') && Highlight::base_at(name).is_none() && !ZED_SYNTAX_NAMES.contains(&name) && suggest_key(&key).is_some() => {
-                    let hint = suggest_key(&key).map(|k| format!(" (did you mean \"{k}\"?)")).unwrap_or_default();
-                    errors.push(format!("{}: unknown color \"{key}\"{hint}", file.name));
-                }
-                Some(color) => {
-                    Arc::make_mut(&mut theme.syntax_names).insert(name.to_string(), color);
-                }
-                None => errors.push(format!("{}: invalid color \"{value}\" for \"{key}\"", file.name)),
-            }
-            continue;
-        }
-        match (color_mut(&mut theme, &key), parse_color(value)) {
-            (Some(slot), Some(color)) => *slot = color,
-            (None, _) => {
-                let hint = suggest_key(&key).map(|k| format!(" (did you mean \"{k}\"?)")).unwrap_or_default();
-                errors.push(format!("{}: unknown color \"{key}\"{hint}", file.name));
-            }
-            (_, None) => errors.push(format!("{}: invalid color \"{value}\" for \"{key}\"", file.name)),
-        }
-    }
+    set_colors(&mut theme, &file.name, &file.colors, &file.syntax, errors);
     // Once, on the theme as a whole (a parent's own result is still edited above).
     if stack.is_empty() {
         cap_chrome_step(&mut theme);
     }
     Some(theme)
+}
+
+/// Sets a theme file's (or `theme_overrides`') `colors` and `syntax` on
+/// `theme`, reporting the ones it can't use under `label`.
+fn set_colors(theme: &mut Theme, label: &str, colors: &HashMap<String, String>, syntax: &HashMap<String, String>, errors: &mut Vec<String>) {
+    let entries = colors.iter().map(|(k, v)| (k.clone(), v)).chain(syntax.iter().map(|(k, v)| (format!("syntax.{k}"), v)));
+    for (key, value) in entries {
+        // Any capture name is a syntax key; only near-misses of the base
+        // names ("syntax.keywrd") are reported.
+        if let Some(name) = key.strip_prefix("syntax.").filter(|_| color_mut(theme, &key).is_none()) {
+            match parse_color(value) {
+                Some(_) if !name.contains('.') && Highlight::base_at(name).is_none() && !ZED_SYNTAX_NAMES.contains(&name) && suggest_key(&key).is_some() => {
+                    let hint = suggest_key(&key).map(|k| format!(" (did you mean \"{k}\"?)")).unwrap_or_default();
+                    errors.push(format!("{label}: unknown color \"{key}\"{hint}"));
+                }
+                Some(color) => {
+                    Arc::make_mut(&mut theme.syntax_names).insert(name.to_string(), color);
+                }
+                None => errors.push(format!("{label}: invalid color \"{value}\" for \"{key}\"")),
+            }
+            continue;
+        }
+        match (color_mut(theme, &key), parse_color(value)) {
+            (Some(slot), Some(color)) => *slot = color,
+            (None, _) => {
+                let hint = suggest_key(&key).map(|k| format!(" (did you mean \"{k}\"?)")).unwrap_or_default();
+                errors.push(format!("{label}: unknown color \"{key}\"{hint}"));
+            }
+            (_, None) => errors.push(format!("{label}: invalid color \"{value}\" for \"{key}\"")),
+        }
+    }
+}
+
+/// Colors from settings over one theme's (`theme_overrides`), with the keys
+/// a theme file's `colors` and `syntax` take.
+#[derive(Deserialize, schemars::JsonSchema, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct ThemeOverride {
+    pub colors: HashMap<String, String>,
+    pub syntax: HashMap<String, String>,
+}
+
+/// The settings' overrides for the theme called `name` (in any case).
+fn overrides_for<'a>(settings: &'a Settings, name: &str) -> Option<&'a ThemeOverride> {
+    settings.theme_overrides.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, o)| o)
+}
+
+/// `theme` with its `theme_overrides` on top.
+fn with_overrides(mut theme: Theme, settings: &Settings) -> Theme {
+    if let Some(o) = overrides_for(settings, &theme.name) {
+        set_colors(&mut theme, "", &o.colors, &o.syntax, &mut Vec::new());
+    }
+    theme
+}
+
+/// What's wrong in `theme_overrides`: themes no theme is called, keys that
+/// aren't colors, values that aren't colors.
+pub fn override_problems(settings: &Settings, cx: &App) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut names: Vec<&String> = settings.theme_overrides.keys().collect();
+    names.sort();
+    for name in names {
+        let label = format!("settings.json: theme_overrides.{name}");
+        let known = cx.try_global::<ThemeRegistry>().is_none_or(|r| r.entries.iter().any(|e| e.theme.name.eq_ignore_ascii_case(name)));
+        if !known {
+            problems.push(format!("{label}: there's no theme named \"{name}\""));
+        }
+        let o = &settings.theme_overrides[name];
+        set_colors(&mut Theme::blank(Appearance::Dark), &label, &o.colors, &o.syntax, &mut problems);
+    }
+    problems
 }
 
 /// How far, in perceived lightness (CIE L*), a dark theme's chrome may be
@@ -881,7 +923,7 @@ pub fn apply_theme(name: &str, cx: &mut App) -> bool {
     let Some(theme) = cx
         .try_global::<ThemeRegistry>()
         .and_then(|r| r.find(name))
-        .map(|e| (*e.theme).clone())
+        .map(|e| with_overrides((*e.theme).clone(), Settings::get(cx)))
     else {
         return false;
     };
@@ -1156,9 +1198,13 @@ pub fn init(cx: &mut App) {
         .or_else(|| registry.find(fallback))
         .or_else(|| registry.find(DEFAULT_THEME))
         .expect("default theme is built in");
-    let theme = (*entry.theme).clone();
+    let theme = with_overrides((*entry.theme).clone(), Settings::get(cx));
     cx.set_global(registry);
     cx.set_global(theme);
+    if cx.has_global::<crate::settings::StartupProblems>() {
+        let problems = override_problems(Settings::get(cx), cx);
+        cx.global_mut::<crate::settings::StartupProblems>().0.extend(problems);
+    }
     apply_fonts(cx);
 }
 
@@ -1275,6 +1321,35 @@ mod tests {
     /// reports it), and the right one is applied once it's fixed. The test
     /// platform's system is light.
     #[gpui::test]
+    fn theme_overrides_color_their_theme_only_and_report_mistakes(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(ThemeRegistry::load());
+            let settings = Settings::parse(
+                r##"{ "theme_overrides": {
+                    "nord": { "syntax": { "preproc": "#123456", "keyword": "#654321" }, "colors": { "background": "#000000", "bakground": "#111111" } },
+                    "No Such Theme": { "syntax": { "keyword": "blue" } }
+                } }"##,
+            )
+            .unwrap();
+            cx.set_global(settings.clone());
+            let hex = |s: &str| parse_color(s).unwrap();
+            assert!(apply_theme("Nord", cx));
+            let nord = Theme::get(cx).clone();
+            assert_eq!(nord.background, hex("#000000"));
+            assert_eq!(nord.syntax.keyword, hex("#654321"));
+            assert_eq!(nord.highlight_color(Highlight::from_capture("preproc.directive")), Hsla::from(hex("#123456")));
+            assert!(apply_theme("Dracula", cx));
+            assert_ne!(Theme::get(cx).background, hex("#000000"), "another theme keeps its colors");
+
+            let problems = override_problems(&settings, cx);
+            assert_eq!(problems.len(), 3, "{problems:?}");
+            assert!(problems[0].contains("theme_overrides.No Such Theme: there's no theme named"));
+            assert!(problems[1].contains("invalid color \"blue\""));
+            assert!(problems[2].contains("theme_overrides.nord: unknown color \"bakground\""));
+        });
+    }
+
+    #[gpui::test]
     fn a_misspelled_theme_for_the_mode_keeps_the_shown_one(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             let registry = ThemeRegistry::load();
@@ -1330,6 +1405,16 @@ mod tests {
         assert_eq!(color("link_uri"), Hsla::from(theme.syntax.property));
         assert_eq!(color("selector.class"), Hsla::from(theme.syntax.property));
         assert_eq!(color("selector.pseudo"), Hsla::from(theme.syntax.attribute));
+        // Names grammars use that themes often leave out take a base kind's
+        // color; a theme that names one keeps its own.
+        assert_eq!(color("preproc"), hex("#111111"));
+        assert_eq!(color("preproc.directive"), hex("#111111"));
+        assert_eq!(color("enum"), Hsla::from(theme.syntax.type_));
+        assert_eq!(color("variant"), Hsla::from(theme.syntax.constant));
+        assert_eq!(color("variable.special"), Hsla::from(theme.syntax.variable_builtin));
+        let named: ThemeFile = serde_json::from_str(r##"{ "name": "N", "syntax": { "preproc": "#555555" } }"##).unwrap();
+        let named = resolve(&named, &builtins(), &mut Vec::new(), &mut Vec::new()).unwrap();
+        assert_eq!(named.highlight_color(Highlight::from_capture("preproc.directive")), hex("#555555"));
         // Severity names (a log's levels, TODO comments) take the diagnostic colors.
         assert_eq!(color("error"), Hsla::from(theme.error));
         assert_eq!(color("warning"), Hsla::from(theme.warning));
