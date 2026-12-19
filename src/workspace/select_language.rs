@@ -50,10 +50,16 @@ impl Workspace {
         }
         // Offer Always only when files like it would open as something else.
         let Some(path) = editor.read(cx).doc.read(cx).path.clone() else { return };
-        let Some((kind, label)) = file_kind(&path).filter(|_| Language::from_path(&path) != language) else { return };
+        let message = format!("{} for this file", language.name());
+        // Always only where its entry would decide files like this one.
+        let always = file_kind(&path).filter(|(kind, _)| Language::from_path(&path) != language && crate::file_types::user_entry_decides(&path, kind));
+        let Some((kind, label)) = always else {
+            self.toast(ToastKind::Info, message, None, cx);
+            return;
+        };
         let detail = format!("Always to use it for every {label} file, in settings.json's file_types.");
         self.always_language = Some((language, kind));
-        self.toast_with_button(ToastKind::Info, format!("{} for this file", language.name()), Some(detail), Some(ToastButton::AlwaysUseLanguage), cx);
+        self.toast_with_button(ToastKind::Info, message, Some(detail), Some(ToastButton::AlwaysUseLanguage), cx);
     }
 
     /// The file's language changed: the servers of the old one let it go,
@@ -109,32 +115,35 @@ mod tests {
     use super::super::harness::{self, TempProject, settle};
     use super::*;
 
-    /// An open file follows `file_types` as it changes, until a language is
-    /// picked for it.
+    /// A file opens in the language its project's `file_types` give it, and
+    /// keeps a language picked for it when settings apply again.
     #[gpui::test]
-    fn open_files_follow_file_types_until_a_language_is_picked(cx: &mut gpui::TestAppContext) {
-        let project = TempProject::new(&[("notes/a.txt", "# a\n"), (crate::project_settings::FILE, "{}")]);
+    fn a_picked_language_stays_over_file_types(cx: &mut gpui::TestAppContext) {
+        let project = TempProject::new(&[
+            ("notes/a.txt", "# a\n"),
+            (crate::project_settings::FILE, r#"{ "file_types": { "Markdown": ["notes/*.txt"] } }"#),
+        ]);
         harness::init(cx);
         let ws = harness::workspace(cx);
         ws.open_project(cx, &project.dir);
         ws.open(cx, &project.path("notes/a.txt"));
         let language = |cx: &mut gpui::TestAppContext| ws.read(cx, |ws, cx| ws.active_editor(cx).unwrap().read(cx).doc.read(cx).language);
-        assert_eq!(language(cx), Language::PlainText);
-
-        let settings_changed = |text: &str, cx: &mut gpui::TestAppContext| {
-            project.write(crate::project_settings::FILE, text);
-            ws.update(cx, |ws, _, cx| ws.check_config(cx));
-            settle(cx);
-        };
-        settings_changed(r#"{ "file_types": { "Markdown": ["notes/*.txt"] } }"#, cx);
         assert_eq!(language(cx), Language::Markdown);
 
         let editor = ws.active_editor(cx);
         ws.update(cx, |ws, _, cx| ws.set_file_language(&editor, Language::Yaml, cx));
         assert_eq!(language(cx), Language::Yaml);
         assert!(ws.toasts(cx).iter().any(|t| t == "YAML for this file"));
-        settings_changed(r#"{ "file_types": { "TOML": ["notes/*.txt", "a.txt"] } }"#, cx);
+        // Settings applied again (as when any settings file is saved).
+        ws.update(cx, |_, _, cx| {
+            let settings = Settings::get(cx).clone();
+            cx.set_global(settings);
+        });
+        settle(cx);
         assert_eq!(language(cx), Language::Yaml, "a picked language stays");
+        // Project settings files are watched by every window of the process:
+        // deleting this one would make other tests' windows apply settings again.
+        std::mem::forget(project);
     }
 
     #[test]

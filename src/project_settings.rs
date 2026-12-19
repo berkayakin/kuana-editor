@@ -111,6 +111,12 @@ pub fn layers(path: &Path) -> Vec<Arc<Settings>> {
 
 /// `layers`, each with the folder whose `.kuana` holds it.
 pub fn layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+    read_folders_above(path);
+    known_layers_with_dirs(path)
+}
+
+/// Reads the settings files of the folders above `path` not read yet.
+fn read_folders_above(path: &Path) {
     let unread: Vec<&Path> = {
         let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
         path.ancestors().filter(|dir| !layers.contains_key(*dir)).collect()
@@ -121,6 +127,13 @@ pub fn layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
         // Another thread may have read it meanwhile, maybe since it changed.
         layers.entry(dir).or_insert(layer);
     }
+}
+
+/// `layers_with_dirs` from the folders read already, reading none: for
+/// what runs over many files (`Language::from_path` in scans), which would
+/// otherwise make every folder one `refresh` checks.
+pub fn known_layers_with_dirs(path: &Path) -> Vec<(PathBuf, Arc<Settings>)> {
+    let layers = LAYERS.lock().unwrap_or_else(|e| e.into_inner());
     let mut found = Vec::new();
     for dir in path.ancestors() {
         if let Some(settings) = layers.get(dir).and_then(|layer| layer.settings.as_ref()) {

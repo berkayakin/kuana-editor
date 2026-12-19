@@ -1448,6 +1448,10 @@ impl Editor {
     }
 
     fn use_language(&mut self, language: crate::syntax::Language, cx: &mut Context<Self>) {
+        if language != self.doc.read(cx).language {
+            // The old language's servers let the file go (`servers_follow_language`).
+            self.doc.as_mut(cx).clear_all_server_diagnostics();
+        }
         self.doc.as_mut(cx).set_language(language);
         self.highlight_cache = None;
         self.apply_settings(cx);

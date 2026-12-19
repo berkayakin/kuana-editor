@@ -35,16 +35,30 @@ pub fn set_user(file_types: &FileTypes) {
 
 /// The language `file_types` gives the file at `path`, if any. Only real
 /// files: a relative path is a stand-in (`code.rs` for a Markdown fence).
+/// Project settings count from the folders read already (opening a file
+/// reads its own, `Document::open`).
 pub fn language_for(path: &Path) -> Option<Language> {
     if !path.is_absolute() {
         return None;
     }
-    for (dir, settings) in crate::project_settings::layers_with_dirs(path).iter().rev() {
+    for (dir, settings) in crate::project_settings::known_layers_with_dirs(path).iter().rev() {
         if let Some(language) = best(&settings.file_types, path, Some(dir)) {
             return Some(language);
         }
     }
     best(&USER.read().unwrap_or_else(|e| e.into_inner()), path, None)
+}
+
+/// Whether a user `file_types` entry `kind` (an extension or name) would
+/// decide `path`'s language: no project pattern matches it, and no longer
+/// pattern of the user's does.
+pub fn user_entry_decides(path: &Path, kind: &str) -> bool {
+    let project = crate::project_settings::known_layers_with_dirs(path);
+    if project.iter().any(|(dir, s)| s.file_types.values().flatten().any(|p| matches(p, path, Some(dir)))) {
+        return false;
+    }
+    let user = USER.read().unwrap_or_else(|e| e.into_inner());
+    !user.values().flatten().any(|p| p.len() > kind.len() && matches(p, path, None))
 }
 
 /// The language of the longest pattern in `file_types` that matches `path`,
@@ -171,6 +185,9 @@ mod tests {
         set_user(&types(&[("Markdown", &["notes/*.txt"])]));
         assert_eq!(Language::from_path(&file), Language::Markdown);
         assert_eq!(Language::from_path(&root().join("todo.txt")), Language::PlainText);
+        // A "txt" entry wouldn't decide where the longer pattern matches.
+        assert!(!user_entry_decides(&file, "txt"));
+        assert!(user_entry_decides(&root().join("todo.txt"), "txt"));
         // Stand-in paths (a Markdown fence's language) keep their suffix's.
         set_user(&types(&[("Markdown", &["kuanatest"])]));
         assert_eq!(Language::from_path(Path::new("code.kuanatest")), Language::PlainText);
