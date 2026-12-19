@@ -123,6 +123,7 @@ mod rendering;
 mod running;
 mod saving;
 mod scratches;
+mod select_language;
 mod sessions;
 mod second_sidebar;
 mod sidebar;
@@ -275,6 +276,8 @@ actions!(
         NewScratchFile,
         /// The scratch files, newest first.
         ShowScratches,
+        /// The active file's language, picked from a list.
+        SelectLanguage,
         OpenExtensions,
         ProjectTrust,
         UndoFileChange,
@@ -453,6 +456,9 @@ enum ToastButton {
     OpenInDevContainer,
     /// Show the Agents view (a session in the background needs the user).
     ShowAgents,
+    /// Put the language just picked for a file in `file_types`, for every
+    /// file of its kind (`always_language`).
+    AlwaysUseLanguage,
 }
 
 impl ToastButton {
@@ -465,6 +471,7 @@ impl ToastButton {
             ToastButton::Reconnect => "Reconnect",
             ToastButton::OpenInDevContainer => "Open in Container",
             ToastButton::ShowAgents => "Show",
+            ToastButton::AlwaysUseLanguage => "Always",
         }
     }
 }
@@ -944,6 +951,9 @@ pub struct Workspace {
     tests: test_explorer::TestExplorer,
     /// The status bar's venv for a folder (looked up once, not every frame).
     venv_shown: std::cell::RefCell<Option<(PathBuf, Option<PathBuf>)>>,
+    /// The language last picked for a file and the extension or name of
+    /// files like it, for the toast's Always.
+    always_language: Option<(Language, String)>,
     sidebar_width: Pixels,
     /// The panel edge being dragged, if any.
     resizing: Option<Resize>,
@@ -1409,6 +1419,10 @@ impl Workspace {
             ws.auto_save_delay = Duration::from_millis(settings.auto_save_delay.unwrap_or(1000).max(50));
             for tab in ws.shown_editors(cx) {
                 tab.update(cx, |e, cx| e.apply_settings(cx));
+                // `file_types` may give it another language.
+                if tab.update(cx, |e, cx| e.redetect_language(cx)) {
+                    ws.servers_follow_language(&tab, cx);
+                }
             }
             ws.extension_callers_changed(cx);
             ws.lsp.update(cx, |s, cx| s.settings_changed(cx));
@@ -1514,6 +1528,7 @@ impl Workspace {
             todo: Default::default(),
             tests: Default::default(),
             venv_shown: Default::default(),
+            always_language: None,
             problems_height: px(state.problems_height.unwrap_or(200.).clamp(90., 4000.)),
             sidebar_width: px(state.sidebar_width.unwrap_or(250.).clamp(SIDEBAR_MIN_WIDTH, 4000.)),
             resizing: None,

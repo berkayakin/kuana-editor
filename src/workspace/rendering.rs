@@ -482,6 +482,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::compare_with_file_action))
             .on_action(cx.listener(Self::compare_with_branch_action))
             .on_action(cx.listener(Self::new_scratch_file))
+            .on_action(cx.listener(Self::select_language))
             .on_action(cx.listener(Self::show_scratches))
             .on_action(cx.listener(Self::open_extensions))
             .on_action(cx.listener(Self::project_trust))

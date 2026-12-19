@@ -34,7 +34,7 @@ use crate::{
         ToggleAutoSave, ToggleSidebar, ToggleSidebarPosition, ToggleSecondSidebar, ToggleClassicLayout, ToggleToolsInTitleBar, ToggleCompactActivityBar, ToggleZenMode, AddToClaudeContext, ImportSettings, CheckForUpdates, WelcomeSetup, GoToSymbol, SplitTerminal, RenameTerminal, SelectOpenedFile, InstallShellCommand,
         ToggleDatabase, NewDatabaseConnection, ToggleDatabaseResults, ToggleAgents, NewAgentSession, AskAgent, FixWithAgent, ExplainWithAgent, InlineAssist, WriteCommitMessage, RunSqlStatement, RunSqlScript, NewSqlScript,
         ToggleBookmark, ToggleBookmarkWithMnemonic, EditBookmarkDescription, ShowBookmarks, NextBookmark, PreviousBookmark, GoToBookmark, ShowTodo, ShowTestExplorer,
-        OpenResultsInEditor, ProblemsInEditor, CompareWithClipboard, CompareWithFile, CompareWithBranch, NewScratchFile, ShowScratches,
+        OpenResultsInEditor, ProblemsInEditor, CompareWithClipboard, CompareWithFile, CompareWithBranch, NewScratchFile, ShowScratches, SelectLanguage,
     },
 };
 
@@ -486,6 +486,7 @@ fn vscode(mac: bool) -> Vec<KeyBinding> {
         bind("ctrl-shift-`", NewTerminal, None),
         bind("secondary-k secondary-s", OpenKeymap, None),
         bind("secondary-k secondary-t", SelectTheme, None),
+        bind("secondary-k m", SelectLanguage, None),
         bind("secondary-k secondary-o", OpenFolder, None),
         bind("secondary-k z", ToggleZenMode, None),
         bind("ctrl-r", RecentProjects, None),
@@ -719,6 +720,7 @@ fn zed(mac: bool) -> Vec<KeyBinding> {
         bind("secondary-alt-,", OpenSettingsFile, None),
         bind("secondary-k secondary-s", OpenKeymap, None),
         bind("secondary-k secondary-t", SelectTheme, None),
+        bind("secondary-k m", SelectLanguage, None),
         bind("ctrl-r", RecentProjects, None),
         bind("secondary-k right", SplitRight, None),
         bind("secondary-k down", SplitDown, None),
@@ -890,6 +892,7 @@ pub fn action_entries() -> Vec<ActionEntry> {
         a("Compare with Branch…", CompareWithBranch),
         a("New Scratch File…", NewScratchFile),
         a("Scratch Files…", ShowScratches),
+        a("Select Language…", SelectLanguage),
         a("Open Excerpt in File", crate::multibuffer::OpenInFile),
         a("Add Logpoint…", AddLogpoint),
         a("Attach to Process…", AttachToProcess),

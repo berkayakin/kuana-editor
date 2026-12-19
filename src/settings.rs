@@ -56,6 +56,9 @@ pub struct Settings {
     pub editor: EditorSettings,
     /// Overrides by language name as shown in the status bar ("Go", "YAML").
     pub languages: HashMap<String, EditorSettings>,
+    /// Languages for files, by language name: extensions, file names or
+    /// path globs (`crate::file_types`), over the suffixes languages claim.
+    pub file_types: crate::file_types::FileTypes,
     /// Per language: `false` to turn its language server off, or a command
     /// (`["pylsp"]`) to use instead of the built-in choice.
     pub language_servers: HashMap<String, serde_json::Value>,
@@ -604,6 +607,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "editor_font_size",
     "editor_line_height",
     "languages",
+    "file_types",
     "language_servers",
     "lsp",
     "dap",
@@ -731,14 +735,17 @@ impl Settings {
 
     /// `parse_reporting` for JSON already read.
     pub fn from_value_reporting(mut value: Value) -> Result<(Self, Vec<String>), String> {
-        if let Ok(settings) = serde_json::from_value(value.clone()) {
-            return Ok((settings, Vec::new()));
-        }
         let mut problems = Vec::new();
-        if let Value::Object(map) = &mut value {
-            drop_invalid(map, &mut problems);
-        }
-        let settings = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        let settings: Self = match serde_json::from_value(value.clone()) {
+            Ok(settings) => settings,
+            Err(_) => {
+                if let Value::Object(map) = &mut value {
+                    drop_invalid(map, &mut problems);
+                }
+                serde_json::from_value(value).map_err(|e| e.to_string())?
+            }
+        };
+        problems.extend(crate::file_types::problems(&settings.file_types));
         Ok((settings, problems))
     }
 
@@ -1268,6 +1275,7 @@ pub fn init(cx: &mut App) -> Vec<String> {
     let settings = settings.unwrap_or_default();
     problems.extend(unknown_key_problems());
     crate::trust::set_trust_all(settings.trust_all_projects == Some(true));
+    crate::file_types::set_user(&settings.file_types);
     cx.set_global(settings);
     problems.extend(keymap::install(cx));
     crate::schemas::init(cx);
@@ -1293,6 +1301,7 @@ pub fn reload_if_changed(cx: &mut App) -> Vec<String> {
         problems.extend(invalid);
         if let Some(settings) = settings {
             problems.extend(unknown_key_problems());
+            problems.extend(crate::file_types::unknown_languages(&settings.file_types).into_iter().map(|p| format!("settings.json: {p}")));
             let old = Settings::get(cx);
             let theme_changed = (&settings.theme, &settings.light_theme, &settings.dark_theme) != (&old.theme, &old.light_theme, &old.dark_theme);
             let icons_changed = settings.icon_theme != Settings::get(cx).icon_theme;
@@ -1302,6 +1311,7 @@ pub fn reload_if_changed(cx: &mut App) -> Vec<String> {
                 crate::trust::changed(cx);
             }
             let native_changed = settings.native_grammars != Settings::get(cx).native_grammars;
+            crate::file_types::set_user(&settings.file_types);
             cx.set_global(settings.clone());
             if native_changed {
                 crate::extensions::reload(cx);
@@ -1504,6 +1514,14 @@ pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you
   // "languages": {
   //   "Markdown": { "soft_wrap": true },
   //   "Python": { "tab_size": 4 }
+  // },
+
+  // Languages for files their extension doesn't give, by the name in the
+  // status bar: extensions, file names, or globs over the path (in any folder
+  // unless they start with "/" or "**"). They go over the languages' own.
+  // "file_types": {
+  //   "Shell": ["*.env", "Jenkinsfile"],
+  //   "Markdown": ["docs/**/*.txt"]
   // },
 
   // Language servers are found on PATH or in the project's node_modules.
