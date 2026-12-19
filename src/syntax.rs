@@ -363,6 +363,18 @@ impl Highlight {
             "selector" => Highlight::Tag,
             // CSS at-rules capture under their own names.
             "keyword" | "charset" | "import" | "keyframes" | "media" | "namespace" | "supports" => Highlight::Keyword,
+            // Other names grammars commonly use (Zed's, nvim-treesitter's
+            // current and older ones), so themes that don't name them still
+            // color them: preprocessor and template directives, control flow.
+            "preproc" | "define" | "include" | "conditional" | "repeat" | "exception" => Highlight::Keyword,
+            "variable.special" => Highlight::VariableBuiltin,
+            "character" => Highlight::String,
+            "float" => Highlight::Number,
+            "variant" | "symbol" => Highlight::Constant,
+            "field" => Highlight::Property,
+            "method" => Highlight::Method,
+            "parameter" => Highlight::Variable,
+            "enum" | "module" => Highlight::Type,
             "string" => Highlight::String,
             "number" => Highlight::Number,
             "constant" | "boolean" | "label" => Highlight::Constant,

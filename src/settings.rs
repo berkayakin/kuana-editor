@@ -37,6 +37,9 @@ pub struct Settings {
     pub light_theme: Option<String>,
     /// The theme in the system's dark mode, with `"theme": "System"`.
     pub dark_theme: Option<String>,
+    /// Colors over a theme's, by theme name: `colors` and `syntax` as a
+    /// theme file writes them.
+    pub theme_overrides: HashMap<String, theme::ThemeOverride>,
     /// The shortcuts Kuana starts from; `keymap.json` goes on top.
     pub base_keymap: Option<BaseKeymap>,
     /// When edited files are written to disk without an explicit save.
@@ -599,6 +602,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "theme",
     "light_theme",
     "dark_theme",
+    "theme_overrides",
     "base_keymap",
     "auto_save",
     "auto_save_delay",
@@ -1304,6 +1308,7 @@ pub fn reload_if_changed(cx: &mut App) -> Vec<String> {
             problems.extend(crate::file_types::unknown_languages(&settings.file_types).into_iter().map(|p| format!("settings.json: {p}")));
             let old = Settings::get(cx);
             let theme_changed = (&settings.theme, &settings.light_theme, &settings.dark_theme) != (&old.theme, &old.light_theme, &old.dark_theme);
+            let overrides_changed = settings.theme_overrides != old.theme_overrides;
             let icons_changed = settings.icon_theme != Settings::get(cx).icon_theme;
             let trust_all = settings.trust_all_projects == Some(true);
             if trust_all != (Settings::get(cx).trust_all_projects == Some(true)) {
@@ -1323,6 +1328,12 @@ pub fn reload_if_changed(cx: &mut App) -> Vec<String> {
             // for the system's mode now.
             if theme_changed && !theme::apply_wanted(cx) {
                 problems.push(theme::missing_theme(&theme::wanted(&settings, theme::system_appearance(cx))));
+            }
+            if overrides_changed {
+                // The theme shown again, with its overrides as they are now.
+                let shown = theme::Theme::get(cx).name.to_string();
+                theme::apply_theme(&shown, cx);
+                problems.extend(theme::override_problems(&settings, cx));
             }
             theme::apply_fonts(cx);
         }
@@ -1362,7 +1373,7 @@ impl Global for StartupProblems {}
 
 /// Written by Open Settings when there's no file yet: every option, commented
 /// out at its default.
-pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you save this file.
+pub const SETTINGS_TEMPLATE: &str = r##"// Kuana settings. Changes apply when you save this file.
 // Comments and trailing commas are allowed. A project can add its own in
 // .kuana/settings.json (Open Project Settings), which go over these there.
 {
@@ -1370,6 +1381,11 @@ pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you
   // With "theme": "System", the theme follows the system's light or dark mode:
   // "light_theme": "Clay Light",
   // "dark_theme": "Ember",
+  // Colors over a theme's, by its name, with the keys a theme file takes
+  // ("colors" and "syntax", where any capture name a grammar uses works).
+  // "theme_overrides": {
+  //   "Ember": { "syntax": { "preproc": "#d19a66" }, "colors": { "selection": "#3a3f4b" } }
+  // },
 
   // The shortcuts to start from: "JetBrains", "VSCode", "SublimeText" or "Zed".
   // keymap.json goes on top.
@@ -1612,7 +1628,7 @@ pub const SETTINGS_TEMPLATE: &str = r#"// Kuana settings. Changes apply when you
   // instead of WebAssembly (only for extensions in trusted folders).
   // "native_grammars": false
 }
-"#;
+"##;
 
 // ---- JSON with comments ---------------------------------------------------------
 
