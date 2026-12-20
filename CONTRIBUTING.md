@@ -54,6 +54,17 @@ XDG_CONFIG_HOME=/tmp/kuana-test ./target/release/kuana <folder>
 - Commit titles are a short sentence describing the result, like the existing history:
   "Overlay scrollbars for every scrolling list", "Code lenses above lines".
 
+## After you open a pull request
+
+- An automated review reads the change within a few minutes and posts what it found, with
+  comments on the lines concerned. It reviews again after each push and answers your
+  comments on the pull request; you can reply in its comment threads too (answers to those
+  can take up to half an hour).
+- Its label says where things stand: `review: changes requested`, `review: needs maintainer`
+  or `review: ready`. It never approves or merges: the maintainer reviews and merges.
+- CI runs the tests on Linux, macOS and Windows. For a first pull request, GitHub waits for
+  the maintainer to approve the run.
+
 ## How the code is organized
 
 Start with [Architecture](docs/architecture.md): Kuana is a Rust app on

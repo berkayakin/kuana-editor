@@ -1,0 +1,185 @@
+# Reviews every pull request when it opens and on every push, and answers its author's comments.
+#
+#   gate    decides what to do (no secrets): review, reply, or a note for very large changes
+#   review  gathers the pull request into .review/ and has Claude read it, with read-only tools
+#           and a read-only token, returning the review as JSON (.github/claude/pr-review.md)
+#   post    checks that JSON and posts it: a review with line comments, replies, a label
+#
+# The job that holds the Anthropic key can't write to GitHub, and the job that writes has no
+# model and no pull request code: it runs .github/scripts/pr_review.py from the base branch.
+# Nothing ever approves or merges; a maintainer does. Pull requests from forks are reviewed
+# too: pull_request_target runs this file as the base branch has it, and the pull request's
+# code is only read, never built or run (CI does that, in ci.yml, without secrets).
+#
+# Every 30 minutes a sweep catches what events can't start: answers owed in review threads
+# (GitHub gives runs from forks' review comments no secrets) and heads that have no review yet.
+# Add the label "review: skip" to a pull request to leave it alone.
+#
+# Setup: the repository secret ANTHROPIC_API_KEY (as for claude.yml).
+
+name: Claude PR review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Review this pull request now (empty: sweep all open ones)"
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Decide
+    # Most comments are on issues or by bots: skip them before a runner starts.
+    if: >-
+      github.event_name != 'issue_comment' || (
+        github.event.issue.pull_request && github.event.comment.user.type != 'Bot' &&
+        github.event.comment.user.login != github.repository_owner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      jobs: ${{ steps.gate.outputs.jobs }}
+      count: ${{ steps.gate.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: python3 .github/scripts/pr_review.py gate --pr "${PR:-0}"
+
+  review:
+    name: Review #${{ matrix.job.pr }} (${{ matrix.job.mode }})
+    needs: gate
+    if: needs.gate.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        job: ${{ fromJSON(needs.gate.outputs.jobs) }}
+    concurrency:
+      # A newer push makes a running review of the same pull request moot.
+      group: claude-pr-review-${{ matrix.job.pr }}-${{ matrix.job.mode }}
+      cancel-in-progress: ${{ matrix.job.mode == 'review' }}
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+    steps:
+      # The base branch at the root: this workflow's scripts and instructions, and the code to
+      # compare against. The pull request's head goes into pr-head/ (context), only to be read.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Gather the pull request
+        if: matrix.job.mode != 'too-large'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.job.pr }}
+          SHA: ${{ matrix.job.sha }}
+          MODE: ${{ matrix.job.mode }}
+          COMMENT: ${{ matrix.job.comment_id }}
+        run: python3 .github/scripts/pr_review.py context --pr "$PR" --sha "$SHA" --mode "$MODE" --comment-id "$COMMENT"
+
+      - name: Load the output schema
+        id: schema
+        if: matrix.job.mode != 'too-large'
+        run: |
+          schema=$(jq -c . .github/claude/pr-review.schema.json)
+          case "$schema" in *"'"*) echo "::error::The schema can't contain single quotes"; exit 1;; esac
+          echo "json=$schema" >> "$GITHUB_OUTPUT"
+
+      - name: Review
+        id: claude
+        if: matrix.job.mode != 'too-large'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Read-only (this job's permissions): the action posts nothing, the post job does.
+          github_token: ${{ github.token }}
+          # Contributors from forks have no write access; this job can only read.
+          allow_fork_prs: "true"
+          allowed_non_write_users: "*"
+          settings: '{"effortLevel": "high"}'
+          prompt: |
+            Follow your instructions to ${{ matrix.job.mode == 'reply' && 'answer the comment on' || 'review' }}
+            pull request #${{ matrix.job.pr }}. Start with .review/trigger.md and .review/pr.md.
+            Return your result in the structured output.
+          claude_args: |
+            --model claude-opus-5-5
+            --max-turns 80
+            --append-system-prompt-file .github/claude/pr-review.md
+            --allowedTools "Read,Grep,Glob"
+            --disallowedTools "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task"
+            --json-schema '${{ steps.schema.outputs.json }}'
+
+      - name: Keep the result
+        env:
+          RESULT: ${{ steps.claude.outputs.structured_output }}
+        run: |
+          mkdir -p .review
+          printf '%s' "$RESULT" > .review/result.json
+          echo "Result: $(wc -c < .review/result.json) bytes"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: review-${{ matrix.job.pr }}-${{ matrix.job.mode }}
+          path: .review/result.json
+          retention-days: 7
+
+  post:
+    name: Post #${{ matrix.job.pr }} (${{ matrix.job.mode }})
+    needs: [gate, review]
+    if: ${{ !cancelled() && needs.gate.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.gate.outputs.jobs) }}
+    concurrency:
+      group: claude-pr-post-${{ matrix.job.pr }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+      - id: download
+        uses: actions/download-artifact@v8
+        continue-on-error: true # the review was cancelled by a newer push, or failed
+        with:
+          name: review-${{ matrix.job.pr }}-${{ matrix.job.mode }}
+          path: .review
+      - if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ matrix.job.pr }}
+          SHA: ${{ matrix.job.sha }}
+          MODE: ${{ matrix.job.mode }}
+          COMMENT: ${{ matrix.job.comment_id }}
+        run: python3 .github/scripts/pr_review.py post --pr "$PR" --sha "$SHA" --mode "$MODE" --comment-id "$COMMENT" --result .review/result.json
