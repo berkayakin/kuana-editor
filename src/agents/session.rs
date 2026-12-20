@@ -1402,6 +1402,12 @@ fn config_option(value: Value) -> Option<ConfigOption> {
 mod tests {
     use super::*;
 
+    /// How long a turn against the fake provider may take before a test calls
+    /// it stuck. Only a guard against a real hang: on a loaded Windows runner,
+    /// with the other tests in parallel, starting PowerShell for a command
+    /// alone can take tens of seconds.
+    const TURN_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
     #[test]
     fn options_and_sign_ins_read_from_json() {
         let option = config_option(json!({ "id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "a",
@@ -1492,7 +1498,7 @@ mod tests {
         let notes = ContextItem::File { path: dir.join("notes.md"), text: "be brief".into() };
         session.update(cx, |s, cx| s.send("Say goodbye and check it".into(), vec![notes], cx));
         assert_eq!(session.read_with(cx, |s, _| s.title.clone()), "Say goodbye and check it");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + TURN_LIMIT;
         let mut from_notification = false;
         loop {
             cx.run_until_parked();
@@ -1588,7 +1594,7 @@ mod tests {
         let entries = saved.transcript.entries.len();
         let session = cx.new(|_| Session::restored(saved, Launcher::Kuana(choose)));
         session.update(cx, |s, cx| s.send("Are you still there?".into(), Vec::new(), cx));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + TURN_LIMIT;
         while !session.read_with(cx, |s, _| s.state == State::Idle && s.transcript.entries.len() > entries + 1) {
             assert!(std::time::Instant::now() < deadline, "the follow-up didn't end");
             cx.run_until_parked();
@@ -1648,7 +1654,7 @@ read l"#;
         });
         let session = cx.new(|_| Session::new("kuana".into(), "Kuana Agent".into(), std::env::temp_dir(), Launcher::Kuana(choose)));
         session.update(cx, |s, cx| s.send("Weather in Warsaw?".into(), Vec::new(), cx));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + TURN_LIMIT;
         loop {
             cx.run_until_parked();
             let waiting: Option<String> = session.read_with(cx, |s, _| {
@@ -1714,7 +1720,7 @@ read l"#;
         });
         let session = cx.new(|_| Session::new("kuana".into(), "Kuana Agent".into(), std::env::temp_dir(), Launcher::Kuana(choose)));
         let settle = |session: &gpui::Entity<Session>, answers: usize, cx: &mut gpui::TestAppContext| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let deadline = std::time::Instant::now() + TURN_LIMIT;
             loop {
                 cx.run_until_parked();
                 let done = session.read_with(cx, |s, _| s.state == State::Idle && s.transcript.entries.iter().filter(|e| matches!(e, Entry::Assistant { .. })).count() == answers);
