@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdict", "summary", "findings", "thread_replies", "reply"],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["ready", "changes_requested", "needs_maintainer", "no_review"],
+      "description": "ready: fine to merge as it is. changes_requested: the author has things to fix. needs_maintainer: it touches sensitive areas or needs a decision only the maintainer can make. no_review: reply mode, the review status is unchanged."
+    },
+    "summary": {
+      "type": "string",
+      "description": "Review mode: the review body in GitHub Markdown, written to the author. Reply mode: empty."
+    },
+    "findings": {
+      "type": "array",
+      "description": "Review mode: problems found, most severe first. Reply mode: empty.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "line", "severity", "title", "body"],
+        "properties": {
+          "path": { "type": "string", "description": "Repository-relative path in the pull request head." },
+          "line": { "type": "integer", "description": "Line number in the pull request head version of the file, on a line the diff shows. 0 when the finding is about the change as a whole." },
+          "severity": { "type": "string", "enum": ["blocking", "important", "minor"] },
+          "title": { "type": "string", "description": "One short sentence." },
+          "body": { "type": "string", "description": "What goes wrong and when, the evidence, and a suggested fix. GitHub Markdown." }
+        }
+      }
+    },
+    "thread_replies": {
+      "type": "array",
+      "description": "Replies to review comment threads where the author answered and is owed a response.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["comment_id", "body"],
+        "properties": {
+          "comment_id": { "type": "integer", "description": "The id of a review comment listed in conversation.md." },
+          "body": { "type": "string" }
+        }
+      }
+    },
+    "reply": {
+      "type": "string",
+      "description": "Reply mode: the answer to the comment in trigger.md, in GitHub Markdown. Review mode: empty."
+    }
+  }
+}
