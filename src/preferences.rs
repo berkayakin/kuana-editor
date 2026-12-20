@@ -2446,11 +2446,16 @@ impl Preferences {
                     canvas(|_, _, _| {}, move |bounds, _, window, _| {
                         let top = gpui::Corners { top_left: px(9.), top_right: px(9.), ..Default::default() };
                         window.paint_quad(gpui::fill(bounds, background).corner_radii(top));
+                        let max_x = bounds.right() - px(10.);
                         for (row, (indent, bars)) in code.iter().enumerate() {
                             let mut x = bounds.left() + px(10. + indent);
                             let y = bounds.top() + px(8. + row as f32 * 9.);
                             for &(width, color) in bars {
-                                let bar = Bounds::new(point(x, y), gpui::size(px(width), px(4.)));
+                                let right = (x + px(width)).min(max_x);
+                                if right <= x {
+                                    break;
+                                }
+                                let bar = Bounds::new(point(x, y), gpui::size(right - x, px(4.)));
                                 window.paint_quad(gpui::fill(bar, color).corner_radii(px(2.)));
                                 x += px(width + 4.);
                             }
@@ -2478,9 +2483,10 @@ impl Preferences {
                 );
             (appearance, card.into_any_element())
         }).collect();
-        // Dark and light themes apart, in rows of four equal cards (GPUI's
-        // grid doesn't size these).
-        const PER_ROW: usize = 4;
+        // Dark and light themes apart, in rows of equal cards (GPUI's grid
+        // doesn't size these); fewer columns below `STACK_BELOW` keep cards
+        // wide enough for their preview bars and names.
+        let per_row = if self.stacked.get() { 3 } else { 4 };
         let mut groups: Vec<AnyElement> = Vec::new();
         let (dark, light): (Vec<_>, Vec<_>) = cards.into_iter().partition(|(a, _)| *a == Appearance::Dark);
         let titles = if follows { ["Dark: used while the system is dark", "Light: used while the system is light"] } else { ["Dark", "Light"] };
@@ -2489,12 +2495,12 @@ impl Preferences {
                 continue;
             }
             let mut cards: Vec<AnyElement> = cards.into_iter().map(|(_, c)| c).collect();
-            while !cards.len().is_multiple_of(PER_ROW) {
+            while !cards.len().is_multiple_of(per_row) {
                 cards.push(div().flex_1().flex_basis(px(0.)).into_any_element());
             }
             let mut rows = Vec::new();
             while !cards.is_empty() {
-                let rest = cards.split_off(PER_ROW);
+                let rest = cards.split_off(per_row);
                 let row = std::mem::replace(&mut cards, rest);
                 // A card's height (border, code, name), so a row needn't measure them.
                 rows.push(div().flex().h(px(82.)).gap_3().children(row));
