@@ -118,6 +118,8 @@ Everything Kuana does, in one list. Each area has its own page with the details.
   (stage, discard, commit, amend, push), staging single changes, side-by-side diffs with changed words
   highlighted, a log with a branch graph and file history, merge/rebase with conflict resolution in
   the editor, branches, pull and fetch
+- [GitHub pull requests](pull-requests.md): a view with the repository's pull requests, their checks,
+  files and diffs, and Checkout, forks included
 - [Import Settings](settings.md#importing-from-vs-code-or-jetbrains) from VS Code (and its forks) or a JetBrains IDE:
   settings, per-language settings, shortcuts, snippets, the theme and Vim mode, with a preview first;
   extensions for languages Kuana doesn't have built in come from its registry

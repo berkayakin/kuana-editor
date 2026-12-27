@@ -146,6 +146,7 @@ read what it [doesn't do yet](#known-limitations).
 | [Terminal, run and debug](docs/run-and-debug.md) | Terminal, running tests, the debugger |
 | [Remote development](docs/remote.md) | Projects over SSH, in WSL and in containers, ports, reconnecting |
 | [Git](docs/git.md) | Everything Git |
+| [GitHub pull requests](docs/pull-requests.md) | The Pull Requests view, checking one out, its diffs |
 | [Databases](docs/database.md) | PostgreSQL, MySQL/MariaDB, SQLite and Oracle connections, browsing, editing objects, running SQL |
 | [Extensions](docs/extensions.md) | Installing and writing extensions |
 | [Writing view extensions](docs/extension-ui.md) | Views, commands and panels of your own |

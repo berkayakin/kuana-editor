@@ -119,6 +119,7 @@ mod pane_tree;
 mod pane_view;
 mod panes;
 mod problems;
+mod pull_requests;
 mod rendering;
 mod running;
 mod saving;
@@ -329,6 +330,9 @@ actions!(
         ReloadThemes,
         ShowCommit,
         ToggleCommit,
+        /// The Pull Requests view in the sidebar (`workspace/pull_requests.rs`).
+        TogglePullRequests,
+        RefreshPullRequests,
         /// The Database view in the sidebar.
         ToggleDatabase,
         /// The Agents view in the sidebar (`workspace/agents.rs`).
@@ -410,6 +414,8 @@ enum CloseIntent {
 enum SidebarMode {
     Files,
     Commit,
+    /// The repository's pull requests on GitHub (`crate::pull_requests`).
+    PullRequests,
     /// Database connections and their objects (`crate::database::view`).
     Database,
     /// Agent sessions (`crate::agents::sidebar`).
@@ -1009,6 +1015,10 @@ pub struct Workspace {
     second_width: Pixels,
     git_panel: Entity<GitPanel>,
     /// The Database view.
+    pull_requests: Entity<crate::pull_requests::PullRequestsView>,
+    /// Whether the shown repository is on GitHub, and the look-up of that.
+    pull_source: bool,
+    pull_source_task: Option<Task<()>>,
     database: Entity<DatabaseView>,
     /// The Agents view.
     agents_view: Entity<crate::agents::sidebar::AgentsView>,
@@ -1070,6 +1080,8 @@ pub struct Workspace {
     /// file it merges. Closed with this window and on a project change.
     push_window: Option<(WindowHandle<ToolWindow<PushDialog>>, Subscription)>,
     merge_window: Option<(WindowHandle<ToolWindow<crate::merge_view::MergeView>>, PathBuf, Subscription)>,
+    /// A conflicted file's versions being read for the Merge view (`show_merge`).
+    merge_reading: Option<Task<()>>,
     /// A Push or Merge window asked for and not open yet (a window opens on the
     /// next turn of the event loop), by the number it was asked with
     /// (`tool_windows_asked`): a repeated request waits for it, and one closed or
@@ -1316,6 +1328,8 @@ impl Workspace {
                 ws.open_multibuffer(title.clone(), targets.clone(), crate::multibuffer::Marks::Words, window, cx)
             }
         });
+        let pull_requests = cx.new(crate::pull_requests::PullRequestsView::new);
+        let pulls_subscription = cx.subscribe_in(&pull_requests, window, |ws, _, event, window, cx| ws.on_pull_requests_event(event, window, cx));
         let database = cx.new(DatabaseView::new);
         let agents_view = cx.new(crate::agents::sidebar::AgentsView::new);
         let agents_subscription = cx.subscribe_in(&agents_view, window, |ws, _, event, window, cx| ws.on_agents_view(event, window, cx));
@@ -1561,6 +1575,9 @@ impl Workspace {
             second_view: state.second_sidebar_view.as_deref().and_then(SidebarMode::from_saved),
             second_width: px(state.second_sidebar_width.unwrap_or(280.).clamp(SIDEBAR_MIN_WIDTH, 4000.)),
             git_panel,
+            pull_requests,
+            pull_source: false,
+            pull_source_task: None,
             database,
             agents_view,
             agent_tabs: HashMap::new(),
@@ -1591,6 +1608,7 @@ impl Workspace {
             diff_return: None,
             push_window: None,
             merge_window: None,
+            merge_reading: None,
             push_opening: None,
             merge_opening: None,
             tool_windows_asked: 0,
@@ -1635,6 +1653,7 @@ impl Workspace {
                 store_observation,
                 problems_subscription,
                 results_subscription,
+                pulls_subscription,
                 database_subscription,
                 db_model_subscription,
                 db_results_subscription,

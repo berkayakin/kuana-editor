@@ -82,6 +82,8 @@ pub enum GitOp {
     DropStash(usize),
     /// Checks out a commit (detached HEAD).
     CheckoutCommit(String),
+    /// Checks out a pull request's branch.
+    CheckoutPull(git::PullBranch),
     BranchAt { name: String, sha: String },
     TagAt { name: String, sha: String },
     CherryPick(String),
@@ -124,7 +126,7 @@ impl GitOp {
             GitOp::Stash { .. } => "Stashing…",
             GitOp::Unstash { .. } => "Applying stash…",
             GitOp::DropStash(_) | GitOp::DropKeptStash(_) => "Dropping stash…",
-            GitOp::CheckoutCommit(_) => "Checking out…",
+            GitOp::CheckoutCommit(_) | GitOp::CheckoutPull(_) => "Checking out…",
             GitOp::BranchAt { .. } => "Creating branch…",
             GitOp::TagAt { .. } => "Creating tag…",
             GitOp::CherryPick(_) => "Cherry-picking…",

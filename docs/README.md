@@ -9,6 +9,7 @@
 - [Terminal, run and debug](run-and-debug.md): the terminal, running tests, the debugger
 - [Remote development](remote.md): projects on other machines over SSH, in WSL and in containers (dev containers too), forwarded ports
 - [Git](git.md): gutter, staging, diffs, log, branches, merge conflicts
+- [GitHub pull requests](pull-requests.md): the Pull Requests view, checking one out, its diffs
 - [Databases](database.md): PostgreSQL, MySQL/MariaDB, SQLite and Oracle connections, browsing schemas, editing objects, running SQL
 - [Extensions](extensions.md): Zed-format extensions for languages, themes and icons
 - [Writing view extensions](extension-ui.md): views, commands and panels of your own, step by step

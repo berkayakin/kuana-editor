@@ -3,6 +3,8 @@
 //! History version against the file as it is. Side by side or unified, with
 //! syntax colors, changed words emphasized, and Stage / Unstage per change.
 
+mod comments;
+
 use std::{
     cell::Cell,
     ops::Range,
@@ -23,6 +25,7 @@ use crate::{
     contrast,
     document::Document,
     editor::{NextChange, PreviousChange},
+    github::Side,
     git::{self, Change, CommitFile, DiffDocument, DiffLineKind, FileStatus},
     preview::{self, ImageInfo},
     git_panel::{GitOp, change_color},
@@ -101,6 +104,9 @@ pub enum DiffSource {
     /// Accept / Reject. `tab_name` is the agent's name for it; `new_file`:
     /// the file doesn't exist yet.
     Proposed { agent: crate::agent_ide::Agent, path: PathBuf, tab_name: String, text: Arc<str>, new_file: bool },
+    /// A pull request's change to a file: where its branch left the base →
+    /// its last commit (`crate::github`), with its review's threads.
+    PullRequest { pull: Arc<crate::github::PullRef>, file: CommitFile },
 }
 
 /// What a file is compared with (`DiffSource::Compare`), the "before" side.
@@ -155,6 +161,9 @@ impl DiffSource {
             (DiffSource::History { path: a, .. }, DiffSource::History { path: b, .. }) => a == b,
             (DiffSource::Compare { path: a, with: x }, DiffSource::Compare { path: b, with: y }) => a == b && x.same(y),
             (DiffSource::Proposed { agent: x, tab_name: a, .. }, DiffSource::Proposed { agent: y, tab_name: b, .. }) => x == y && a == b,
+            (DiffSource::PullRequest { pull: a, file: f }, DiffSource::PullRequest { pull: b, file: g }) => {
+                a.repo == b.repo && a.number == b.number && f.rel == g.rel
+            }
             _ => false,
         }
     }
@@ -191,8 +200,14 @@ struct Loaded {
     doc: DiffDocument,
     old_spans: LineSpans,
     new_spans: LineSpans,
+    /// The compared "before" text.
+    base: Arc<str>,
     /// The compared "after" text (what Stage Lines stages from).
     current: Arc<str>,
+    /// Whether it has every line, not only those near changes.
+    expanded: bool,
+    /// A pull request's commit it was read at.
+    head_sha: Option<String>,
 }
 
 pub struct DiffView {
@@ -224,6 +239,8 @@ pub struct DiffView {
     /// A proposed change still being written (Inline Assist streaming):
     /// Accept waits for it.
     writing: bool,
+    /// A pull request's review, whose threads show under their lines.
+    comments: comments::Comments,
 }
 
 impl EventEmitter<DiffViewEvent> for DiffView {}
@@ -247,6 +264,7 @@ impl DiffView {
             loading: None,
             follow: None,
             writing: false,
+            comments: Default::default(),
         };
         view.set_document(document, cx);
         view.reload(cx);
@@ -258,7 +276,12 @@ impl DiffView {
         let o = other.read(cx);
         let (repo, source, side_by_side) = (o.repo.clone(), o.source.clone(), o.side_by_side);
         let document = o.document.as_ref().map(|(doc, _)| doc.clone());
-        Self::new(repo, source, document, side_by_side, cx)
+        let review = o.review().cloned();
+        let mut view = Self::new(repo, source, document, side_by_side, cx);
+        if let Some(review) = review {
+            view.set_review(review, cx);
+        }
+        view
     }
 
     pub fn source(&self) -> &DiffSource {
@@ -306,7 +329,12 @@ impl DiffView {
     /// Recomputes the diff (after staging, or to expand unchanged lines).
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let (repo, source) = (self.repo.clone(), self.source.clone());
-        let context = if self.expanded { usize::MAX } else { 3 };
+        let expanded = self.expanded;
+        let context = if expanded { usize::MAX } else { 3 };
+        let head_sha = match &source {
+            DiffSource::PullRequest { pull, .. } => Some(pull.head_sha.clone()),
+            _ => None,
+        };
         // The open document's text, unless it's a restored tab's stand-in
         // that hasn't read its file yet.
         let buffer = self.document.as_ref().map(|(doc, _)| doc.read(cx)).filter(|doc| !doc.is_stand_in()).map(|doc| doc.rope().to_string());
@@ -321,7 +349,10 @@ impl DiffView {
                             doc: DiffDocument::default(),
                             old_spans: Vec::new(),
                             new_spans: Vec::new(),
+                            base: Arc::from(""),
                             current: Arc::from(""),
+                            expanded,
+                            head_sha,
                         };
                     }
                     let (base, current, path) = match &source {
@@ -345,6 +376,12 @@ impl DiffView {
                             let (base, current) = git::commit_file_texts(&repo, sha, file);
                             (base, current, repo.join(&file.rel))
                         }
+                        DiffSource::PullRequest { pull, file } => {
+                            let old_rel = file.old_rel.as_deref().unwrap_or(&file.rel);
+                            let base = if file.change == Change::Added { None } else { git::text_at(&repo, &pull.base_sha, old_rel) };
+                            let current = if file.change == Change::Deleted { None } else { git::text_at(&repo, &pull.head_sha, &file.rel) };
+                            (base.unwrap_or_default(), current.unwrap_or_default(), repo.join(&file.rel))
+                        }
                         DiffSource::History { path, text, .. } => {
                             let read = || crate::fs::read(path).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
                             (text.to_string(), buffer.clone().or_else(read).unwrap_or_default(), path.clone())
@@ -365,7 +402,10 @@ impl DiffView {
                             doc: DiffDocument::default(),
                             old_spans: Vec::new(),
                             new_spans: Vec::new(),
-                            current: current.into(),
+                            base: base.into(),
+                        current: current.into(),
+                        expanded,
+                        head_sha,
                         };
                     }
                     let language = Language::from_path(&path);
@@ -375,7 +415,10 @@ impl DiffView {
                         doc: git::diff_document(&base, &current, context),
                         old_spans: line_spans(language, &base),
                         new_spans: line_spans(language, &current),
+                        base: base.into(),
                         current: current.into(),
+                        expanded,
+                        head_sha,
                     }
                 })
                 .await;
@@ -385,6 +428,7 @@ impl DiffView {
                 let top = this.list.logical_scroll_top();
                 this.list.reset(this.rows_len());
                 this.list.scroll_to(top);
+                this.place_drafts(cx);
                 cx.notify();
             })
             .ok();
@@ -429,7 +473,7 @@ impl DiffView {
                 let change = if *staged { file.staged } else { file.unstaged }.unwrap_or(Change::Modified);
                 (file.path.clone(), file.rel.clone(), change)
             }
-            DiffSource::Commit { file, .. } => (self.repo.join(&file.rel), file.rel.clone(), file.change),
+            DiffSource::Commit { file, .. } | DiffSource::PullRequest { file, .. } => (self.repo.join(&file.rel), file.rel.clone(), file.change),
             DiffSource::History { path, .. } | DiffSource::Compare { path, .. } => {
                 let rel = path.strip_prefix(&self.repo).unwrap_or(path).to_string_lossy().replace('\\', "/");
                 (path.clone(), rel, Change::Modified)
@@ -521,6 +565,12 @@ fn load_images(repo: &Path, source: &DiffSource) -> Option<ImageSides> {
             let old_rel = file.old_rel.as_deref().unwrap_or(&file.rel);
             let before = (file.change != Change::Added).then(|| git::blob_bytes(repo, &format!("{sha}^:{old_rel}"))).flatten();
             let after = (file.change != Change::Deleted).then(|| git::blob_bytes(repo, &format!("{sha}:{}", file.rel))).flatten();
+            (repo.join(&file.rel), before, after)
+        }
+        DiffSource::PullRequest { pull, file } => {
+            let old_rel = file.old_rel.as_deref().unwrap_or(&file.rel);
+            let before = (file.change != Change::Added).then(|| git::blob_bytes(repo, &format!("{}:{old_rel}", pull.base_sha))).flatten();
+            let after = (file.change != Change::Deleted).then(|| git::blob_bytes(repo, &format!("{}:{}", pull.head_sha, file.rel))).flatten();
             (repo.join(&file.rel), before, after)
         }
     };
@@ -667,7 +717,7 @@ impl Focusable for DiffView {
 }
 
 impl Render for DiffView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx).clone();
         // Narrowed or widened past where halves fit: the other layout.
         let fits = fits_side_by_side(self.width.get());
@@ -698,6 +748,7 @@ impl Render for DiffView {
         let badge = match &self.source {
             DiffSource::Working { staged, .. } => format!("{} · {}", change.label(), if *staged { "Staged" } else { "Unstaged" }),
             DiffSource::Commit { sha, summary, .. } => format!("{} · {}", &sha[..sha.len().min(8)], summary),
+            DiffSource::PullRequest { pull, .. } => format!("#{} · {}", pull.number, pull.title),
             DiffSource::History { label, .. } => format!("Local History · {label}"),
             DiffSource::Compare { with, .. } => format!("Compared with {}", with.label(&self.repo)),
             DiffSource::Proposed { agent, .. } if self.writing => format!("{} is writing…", agent.name()),
@@ -755,7 +806,7 @@ impl Render for DiffView {
             .when_some(
                 match &self.source {
                     DiffSource::Working { file, staged, .. } => Some((file.clone(), *staged)),
-                    DiffSource::Commit { .. } | DiffSource::History { .. } | DiffSource::Compare { .. } | DiffSource::Proposed { .. } => None,
+                    DiffSource::Commit { .. } | DiffSource::History { .. } | DiffSource::Compare { .. } | DiffSource::Proposed { .. } | DiffSource::PullRequest { .. } => None,
                 },
                 |el, (file, staged)| {
                     let rel = file.rel.clone();
@@ -820,7 +871,8 @@ impl Render for DiffView {
                 let rows = list(
                     self.list.clone(),
                     cx.processor(move |this, ix: usize, window, cx| {
-                        this.render_row(&loaded, ix, side_by_side, current_change, &row_theme, window.scale_factor(), cx)
+                        let row = this.render_row(&loaded, ix, side_by_side, current_change, &row_theme, window.scale_factor(), cx);
+                        this.with_comments(row, &loaded, ix, side_by_side, &row_theme, window, cx)
                     }),
                 )
                 .flex_1()
@@ -841,6 +893,7 @@ impl Render for DiffView {
             }
         };
 
+        let elsewhere = self.render_elsewhere(&theme, window, cx);
         let width = self.width.clone();
         div()
             .relative()
@@ -864,6 +917,7 @@ impl Render for DiffView {
             })
             .size_full()
             .child(header)
+            .children(elsewhere)
             .child(body)
             // Its width, for the layout: a frame again when halves stop or start fitting.
             .child(
@@ -1001,21 +1055,31 @@ impl DiffView {
         let text = |line: StyledText, room: bool| div().flex_1().min_w_0().when(room, |el| el.pr(px(CHANGE_BUTTON_ROOM))).child(line);
         let row = if side_by_side {
             let r = &loaded.doc.split[ix];
-            let half = |side: Option<&git::DiffSide>, spans: &LineSpans, tint: Option<Tint>, room: bool| {
-                let cell = div().relative().flex_1().min_w_0().flex().overflow_hidden();
+            // A pull request's lines take comments: "+" over the number. An
+            // unchanged line's is on the right, where GitHub puts it.
+            let groups: [SharedString; 2] = [format!("diff-left-{ix}").into(), format!("diff-right-{ix}").into()];
+            let removed = (r.kind != DiffLineKind::Context).then(|| r.left.as_ref().map(|s| s.no)).flatten();
+            let mut add = [
+                self.add_comment_button(loaded, Side::Left, removed, &groups[0], cx),
+                self.add_comment_button(loaded, Side::Right, r.right.as_ref().map(|s| s.no), &groups[1], cx),
+            ];
+            let mut half = |at: usize, side: Option<&git::DiffSide>, spans: &LineSpans, tint: Option<Tint>, room: bool| {
+                let add = add[at].take();
+                let cell = div().group(groups[at].clone()).relative().flex_1().min_w_0().flex().overflow_hidden();
                 match side {
                     Some(s) => cell
                         .when_some(tint, |el, t| el.bg(t.row).child(bar(t)))
                         .child(number(Some(s.no), tint))
-                        .child(text(styled_line(&s.text, spans.get(s.no - 1), &s.emphasis, tint, palette.base, theme), room)),
+                        .child(text(styled_line(&s.text, spans.get(s.no - 1), &s.emphasis, tint, palette.base, theme), room))
+                        .children(add),
                     // The other side has no line here: stripes, as in Zed.
                     None => cell.bg(stripes(theme, scale)),
                 }
             };
             let changed = r.kind != DiffLineKind::Context;
-            row.child(half(r.left.as_ref(), &loaded.old_spans, changed.then_some(palette.removed), false))
+            row.child(half(0, r.left.as_ref(), &loaded.old_spans, changed.then_some(palette.removed), false))
                 .child(div().w(px(1.)).h_full().flex_shrink_0().bg(theme.border))
-                .child(half(r.right.as_ref(), &loaded.new_spans, changed.then_some(palette.added), button.is_some()))
+                .child(half(1, r.right.as_ref(), &loaded.new_spans, changed.then_some(palette.added), button.is_some()))
         } else {
             let l = &loaded.doc.unified[ix];
             let (tint, sign, spans): (Option<Tint>, &str, Option<&Vec<_>>) = match l.kind {
@@ -1023,11 +1087,16 @@ impl DiffView {
                 DiffLineKind::Removed => (Some(palette.removed), "−", l.old_no.and_then(|n| loaded.old_spans.get(n - 1))),
                 _ => (None, " ", l.new_no.and_then(|n| loaded.new_spans.get(n - 1))),
             };
-            row.when_some(tint, |el, t| el.bg(t.row).child(bar(t)))
+            let group: SharedString = format!("diff-row-{ix}").into();
+            let (side, no) = if l.kind == DiffLineKind::Removed { (Side::Left, l.old_no) } else { (Side::Right, l.new_no) };
+            let add = self.add_comment_button(loaded, side, no, &group, cx);
+            row.group(group)
+                .when_some(tint, |el, t| el.bg(t.row).child(bar(t)))
                 .child(number(l.old_no, tint))
                 .child(number(l.new_no, tint))
                 .child(div().w(px(16.)).flex_shrink_0().text_color(tint.map_or(theme.text_dim.into(), |t| t.color)).child(sign.to_string()))
                 .child(text(styled_line(&l.text, spans, &l.emphasis, tint, palette.base, theme), button.is_some()))
+                .children(add)
         };
 
         // The first row of a change: a marker for F7, and Stage / Unstage.

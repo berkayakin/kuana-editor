@@ -107,6 +107,8 @@ impl Workspace {
         let theme = Theme::get(cx).clone();
         if mode == SidebarMode::Commit {
             div().flex_1().min_h_0().child(cached(&self.git_panel)).into_any_element()
+        } else if mode == SidebarMode::PullRequests {
+            div().flex_1().min_h_0().child(cached(&self.pull_requests)).into_any_element()
         } else if mode == SidebarMode::Database {
             div().flex_1().min_h_0().child(cached(&self.database)).into_any_element()
         } else if mode == SidebarMode::Agents {

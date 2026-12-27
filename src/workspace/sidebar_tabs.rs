@@ -17,12 +17,14 @@ const MENU_WIDTH: f32 = 40.;
 
 impl SidebarMode {
     /// The views in their tabs' order.
-    pub(super) const ALL: [SidebarMode; 4] = [SidebarMode::Files, SidebarMode::Commit, SidebarMode::Database, SidebarMode::Agents];
+    pub(super) const ALL: [SidebarMode; 5] =
+        [SidebarMode::Files, SidebarMode::Commit, SidebarMode::PullRequests, SidebarMode::Database, SidebarMode::Agents];
 
     pub(super) fn label(self) -> SharedString {
         match self {
             SidebarMode::Files => "Files".into(),
             SidebarMode::Commit => "Commit".into(),
+            SidebarMode::PullRequests => "Pull Requests".into(),
             SidebarMode::Database => "Database".into(),
             SidebarMode::Agents => "Agents".into(),
             SidebarMode::Extension(_) => self.extension_look().map_or_else(|| "Extension".into(), |(title, _)| title),
@@ -34,6 +36,7 @@ impl SidebarMode {
         match self {
             SidebarMode::Files => Icon::Folder.path().into(),
             SidebarMode::Commit => Icon::GitBranch.path().into(),
+            SidebarMode::PullRequests => Icon::PullRequest.path().into(),
             SidebarMode::Database => Icon::Database.path().into(),
             SidebarMode::Agents => Icon::Sparkle.path().into(),
             SidebarMode::Extension(_) => self.extension_look().map_or_else(|| Icon::Puzzle.path().into(), |(_, icon)| icon),
@@ -45,6 +48,7 @@ impl SidebarMode {
         match self {
             SidebarMode::Files => Icon::Folder,
             SidebarMode::Commit => Icon::GitBranch,
+            SidebarMode::PullRequests => Icon::PullRequest,
             SidebarMode::Database => Icon::Database,
             SidebarMode::Agents => Icon::Sparkle,
             SidebarMode::Extension(_) => Icon::Puzzle,
@@ -56,6 +60,7 @@ impl SidebarMode {
         match self {
             SidebarMode::Files => Some("files".into()),
             SidebarMode::Commit => Some("commit".into()),
+            SidebarMode::PullRequests => Some("pull_requests".into()),
             SidebarMode::Database => Some("database".into()),
             SidebarMode::Agents => Some("agents".into()),
             SidebarMode::Extension(_) => self.extension_key().map(|key| format!("extension:{key}")),
@@ -66,6 +71,7 @@ impl SidebarMode {
         match saved {
             "files" => Some(SidebarMode::Files),
             "commit" => Some(SidebarMode::Commit),
+            "pull_requests" => Some(SidebarMode::PullRequests),
             "database" => Some(SidebarMode::Database),
             "agents" => Some(SidebarMode::Agents),
             other => super::extension_ui::restore_extension_mode(other),
@@ -77,6 +83,7 @@ impl SidebarMode {
         match self {
             SidebarMode::Files => Box::new(ToggleSidebar),
             SidebarMode::Commit => Box::new(ToggleCommit),
+            SidebarMode::PullRequests => Box::new(TogglePullRequests),
             SidebarMode::Database => Box::new(ToggleDatabase),
             SidebarMode::Agents => Box::new(ToggleAgents),
             SidebarMode::Extension(_) => match self.extension_key() {
@@ -297,6 +304,7 @@ impl Workspace {
         match mode {
             SidebarMode::Files => self.toggle_sidebar(&ToggleSidebar, window, cx),
             SidebarMode::Commit => self.toggle_commit(&ToggleCommit, window, cx),
+            SidebarMode::PullRequests => self.toggle_pull_requests(&TogglePullRequests, window, cx),
             SidebarMode::Database => self.toggle_database(&ToggleDatabase, window, cx),
             SidebarMode::Agents => self.toggle_agents(&ToggleAgents, window, cx),
             SidebarMode::Extension(_) => self.toggle_extension_mode(mode, window, cx),

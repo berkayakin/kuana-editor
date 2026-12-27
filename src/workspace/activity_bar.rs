@@ -273,13 +273,7 @@ impl Workspace {
         if tools_in_title_bar(cx) {
             return None;
         }
-        let index = match self.sidebar_mode {
-            SidebarMode::Files => 0.,
-            SidebarMode::Commit => 1.,
-            SidebarMode::Database => 2.,
-            SidebarMode::Agents => 3.,
-            mode @ SidebarMode::Extension(_) => 4. + self.extension_modes().iter().position(|m| *m == mode).unwrap_or(0) as f32,
-        };
+        let index = self.all_views().iter().position(|mode| *mode == self.sidebar_mode).unwrap_or(0) as f32;
         let bar = BarSize::of(cx);
         let top = TAB_STRIP_INSET + index * (bar.row + bar.gap(Theme::get(cx)));
         Some(crate::ui::SideJoint { right: self.sidebar_on_right(cx), below: top + bar.row + TAB_FOOT })
@@ -370,11 +364,7 @@ impl Workspace {
                     .flex_shrink_0()
                     .w_full()
                     .gap(px(gap))
-                    .child(self.render_view_tab(SidebarMode::Files, cx))
-                    .child(self.render_view_tab(SidebarMode::Commit, cx))
-                    .child(self.render_view_tab(SidebarMode::Database, cx))
-                    .child(self.render_view_tab(SidebarMode::Agents, cx))
-                    .children(self.extension_modes().to_vec().into_iter().map(|mode| self.render_view_tab(mode, cx))),
+                    .children(self.all_views().into_iter().map(|mode| self.render_view_tab(mode, cx))),
             )
             // The free space between the views and the tools moves the window,
             // as the title bar's would (the bar runs up beside it). Its own
@@ -557,6 +547,7 @@ impl Workspace {
         let (id, icon): (SharedString, SharedString) = match mode {
             SidebarMode::Files => ("activity-files".into(), Icon::Folder.path().into()),
             SidebarMode::Commit => ("activity-commit".into(), Icon::GitBranch.path().into()),
+            SidebarMode::PullRequests => ("activity-pull-requests".into(), Icon::PullRequest.path().into()),
             SidebarMode::Database => ("activity-database".into(), Icon::Database.path().into()),
             SidebarMode::Agents => ("activity-agents".into(), Icon::Sparkle.path().into()),
             SidebarMode::Extension(slot) => {
@@ -585,6 +576,7 @@ impl Workspace {
             .on_click(cx.listener(move |ws, _, window, cx| match mode {
                 SidebarMode::Files => ws.toggle_sidebar(&ToggleSidebar, window, cx),
                 SidebarMode::Commit => ws.toggle_commit(&ToggleCommit, window, cx),
+                SidebarMode::PullRequests => ws.toggle_pull_requests(&TogglePullRequests, window, cx),
                 SidebarMode::Database => ws.toggle_database(&ToggleDatabase, window, cx),
                 SidebarMode::Agents => ws.toggle_agents(&ToggleAgents, window, cx),
                 SidebarMode::Extension(_) => ws.toggle_extension_mode(mode, window, cx),
@@ -593,6 +585,7 @@ impl Workspace {
             // pointer, where the tooltip would cover it.
             .when(self.context_menu.is_none(), |el| match mode {
                 SidebarMode::Files => el.tooltip(|window, cx| status_tooltip("Files", &ToggleSidebar, window, cx)),
+                SidebarMode::PullRequests => el.tooltip(|window, cx| status_tooltip("Pull Requests", &TogglePullRequests, window, cx)),
                 SidebarMode::Database => el.tooltip(|window, cx| status_tooltip("Database", &ToggleDatabase, window, cx)),
                 SidebarMode::Agents => el.tooltip(|window, cx| status_tooltip("Agents", &ToggleAgents, window, cx)),
                 SidebarMode::Extension(_) => {
