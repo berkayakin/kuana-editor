@@ -33,6 +33,8 @@ its latest commit. For that, Kuana fetches the pull request's commits into your 
 - **Checkout** switches to the pull request's branch, tracking the remote's. One from a fork becomes
   a local branch `pr-<number>`, which Pull updates. Uncommitted changes come along, as when you switch
   branches, and a branch of yours that happens to have the same name is left alone.
+  If the branch was there already and can't take the pull request's latest commits (your changes are in
+  the way, or it has commits of its own), Kuana says so.
 - **Open on GitHub** shows it in your browser.
 - **Refresh** (↻) reads it again, new commits included.
 

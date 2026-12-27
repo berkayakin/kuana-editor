@@ -2626,21 +2626,37 @@ pub struct PullBranch {
     pub fork: bool,
 }
 
+/// How `checkout_pull` went.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PullCheckout {
+    pub switched: Switched,
+    /// The branch it's on now.
+    pub branch: String,
+    /// The branch was there already and couldn't catch up with the pull
+    /// request: local changes were in the way, or it has commits of its own.
+    pub behind: bool,
+}
+
 /// Checks out a pull request: its own branch, tracking the remote's, or for
 /// one from a fork (or whose branch is gone) a local `pr-N` that pulls from
 /// the pull request. A branch of that name that's something else stays as it
-/// is and stops it. Gives the branch it's on now.
-pub fn checkout_pull(root: &Path, pull: &PullBranch) -> Result<(Switched, String), String> {
+/// is and stops it.
+pub fn checkout_pull(root: &Path, pull: &PullBranch) -> Result<PullCheckout, String> {
     let PullBranch { remote, number, branch, fork } = pull;
     if remote.starts_with('-') || !is_plain_branch(branch) {
         return Err(format!("Git can't check out a branch called {branch}"));
     }
     let exists = |name: &str| run(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
     let config = |name: &str, key: &str| run(root, &["config", "--get", &format!("branch.{name}.{key}")]).map(|v| v.trim().to_string()).unwrap_or_default();
+    let contains = |a: &str, b: &str| run(root, &["merge-base", "--is-ancestor", a, b]).is_ok();
     // An existing branch catches up only when nothing of its own is on it.
-    let catch_up = |to: &str| {
+    // Whether it has the pull request's commits is looked at after, not told
+    // from the merge.
+    let caught_up = |switched: Switched, branch: &str, to: &str| {
         let _ = run(root, &["merge", "--ff-only", to]);
+        PullCheckout { switched, branch: branch.to_string(), behind: !contains(to, "HEAD") }
     };
+    let new = |switched: Switched, branch: &str| PullCheckout { switched, branch: branch.to_string(), behind: false };
     if !fork {
         let theirs = format!("refs/remotes/{remote}/{branch}");
         if run(root, &["fetch", "--no-tags", remote, &format!("+refs/heads/{branch}:{theirs}")]).is_ok() {
@@ -2652,17 +2668,15 @@ pub fn checkout_pull(root: &Path, pull: &PullBranch) -> Result<(Switched, String
                     run(root, &["remote", "set-branches", "--add", remote, branch])?;
                 }
                 let tracked = format!("{remote}/{branch}");
-                return switch_carrying(root, || run(root, &["switch", "--track", "-c", branch, &tracked]).map(drop)).map(|s| (s, branch.clone()));
+                return switch_carrying(root, || run(root, &["switch", "--track", "-c", branch, &tracked]).map(drop)).map(|s| new(s, branch));
             }
             let tracks = config(branch, "remote") == *remote && config(branch, "merge") == format!("refs/heads/{branch}");
-            let contains = |a: &str, b: &str| run(root, &["merge-base", "--is-ancestor", a, b]).is_ok();
             let local = format!("refs/heads/{branch}");
             if !tracks && !contains(&local, &theirs) && !contains(&theirs, &local) {
                 return Err(format!("You have another branch called {branch}: rename it, then check out the pull request"));
             }
             let switched = switch_carrying(root, || run(root, &["switch", branch]).map(drop))?;
-            catch_up(&theirs);
-            return Ok((switched, branch.clone()));
+            return Ok(caught_up(switched, branch, &theirs));
         }
     }
     let name = format!("pr-{number}");
@@ -2673,13 +2687,12 @@ pub fn checkout_pull(root: &Path, pull: &PullBranch) -> Result<(Switched, String
             return Err(format!("You have another branch called {name}: rename it, then check out the pull request"));
         }
         let switched = switch_carrying(root, || run(root, &["switch", &name]).map(drop))?;
-        catch_up(&head);
-        return Ok((switched, name));
+        return Ok(caught_up(switched, &name, &head));
     }
     let switched = switch_carrying(root, || run(root, &["switch", "--no-track", "-c", &name, &head]).map(drop))?;
     run(root, &["config", &format!("branch.{name}.remote"), remote])?;
     run(root, &["config", &format!("branch.{name}.merge"), &source])?;
-    Ok((switched, name))
+    Ok(new(switched, &name))
 }
 
 /// The raw bytes of a file version (`HEAD:path`, `:path` for the index),
@@ -4013,17 +4026,25 @@ u UU N... 100644 100644 100644 100644 f g h conflict.js\0\
         let (top, work, first, _, head) = pulls();
         let at = |rev: &str| run(&work, &["rev-parse", rev]).unwrap().trim().to_string();
         let own = PullBranch { remote: "origin".into(), number: 1, branch: "fix".into(), fork: false };
-        assert_eq!(checkout_pull(&work, &own).unwrap(), (Switched::Done, "fix".into()));
+        let done = |branch: &str, behind| PullCheckout { switched: Switched::Done, branch: branch.into(), behind };
+        assert_eq!(checkout_pull(&work, &own).unwrap(), done("fix", false));
         assert_eq!((at("HEAD"), at("fix@{upstream}")), (head.clone(), head.clone()));
         // Behind: caught up when checked out again.
         run(&work, &["reset", "-q", "--hard", &first]).unwrap();
         run(&work, &["switch", "-q", "main"]).unwrap();
         let main = at("main");
-        checkout_pull(&work, &own).unwrap();
+        assert_eq!(checkout_pull(&work, &own).unwrap(), done("fix", false));
         assert_eq!(at("HEAD"), head);
+        // A change to a file its new commits change keeps it behind, and
+        // that's told; the change stays.
+        run(&work, &["reset", "-q", "--hard", &first]).unwrap();
+        std::fs::write(work.join("gone.txt"), "mine\n").unwrap();
+        assert_eq!(checkout_pull(&work, &own).unwrap(), done("fix", true));
+        assert_eq!((at("HEAD"), std::fs::read_to_string(work.join("gone.txt")).unwrap()), (first.clone(), "mine\n".into()));
+        run(&work, &["reset", "-q", "--hard", &head]).unwrap();
         // A fork's `main` isn't ours.
         let fork = PullBranch { number: 2, branch: "main".into(), fork: true, ..own.clone() };
-        assert_eq!(checkout_pull(&work, &fork).unwrap().1, "pr-2");
+        assert_eq!(checkout_pull(&work, &fork).unwrap(), done("pr-2", false));
         assert_eq!((at("HEAD"), at("main")), (head.clone(), main));
         // Unrelated branches of the names stay.
         run(&work, &["branch", "-q", "pr-1", "main"]).unwrap();

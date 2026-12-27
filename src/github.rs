@@ -3,7 +3,11 @@
 //! a background thread. `pulls` reads pull requests, `review` reads and writes
 //! their review threads; `crate::pull_review` is the review being written.
 
-use std::{collections::HashMap, sync::Mutex, sync::OnceLock, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 use serde_json::Value;
 
@@ -129,6 +133,34 @@ pub fn token(host: &str) -> Option<String> {
     Some(token)
 }
 
+/// How long a host without a sign-in isn't asked about again.
+const MISS_FOR: Duration = Duration::from_secs(600);
+
+/// Hosts `has_token` found no sign-in for, and when.
+fn missed() -> &'static Mutex<HashMap<String, Instant>> {
+    static MISSED: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    MISSED.get_or_init(Mutex::default)
+}
+
+/// Whether there's a sign-in for a host, to tell whether a remote is a GitHub
+/// server. A miss is remembered for `MISS_FOR`: most such hosts are GitLab and
+/// the like, and asking runs `gh`. Blocking.
+pub fn has_token(host: &str) -> bool {
+    has_token_by(host, |host| token(host).is_some())
+}
+
+fn has_token_by(host: &str, look: impl Fn(&str) -> bool) -> bool {
+    let lately = missed().lock().unwrap_or_else(|e| e.into_inner()).get(host).is_some_and(|at| at.elapsed() < MISS_FOR);
+    if lately {
+        return false;
+    }
+    let found = look(host);
+    if !found {
+        missed().lock().unwrap_or_else(|e| e.into_inner()).insert(host.to_string(), Instant::now());
+    }
+    found
+}
+
 /// The GitHub CLI's token for a host it's signed in to. An app started from
 /// the Dock has a short PATH, so the usual places are tried too.
 fn cli_token(host: &str) -> Option<String> {
@@ -156,6 +188,7 @@ pub fn save_token(host: &str, token: &str) -> Result<(), String> {
 /// Reads the host's token again next time (it was refused, or replaced).
 pub fn forget(host: &str) {
     known().lock().unwrap_or_else(|e| e.into_inner()).remove(host);
+    missed().lock().unwrap_or_else(|e| e.into_inner()).remove(host);
 }
 
 /// Requests to one host's API. Cheap to clone; its calls block.
@@ -359,6 +392,23 @@ mod tests {
         assert_eq!(repo("https://gitlab.com/group/sub/r"), None);
         assert_eq!(repo("https://github.com/o"), None);
         assert_eq!(repo("https://github.com/o/r?x=1"), None);
+    }
+
+    #[test]
+    fn a_host_without_a_sign_in_is_asked_once() {
+        let asked = std::cell::Cell::new(0);
+        let look = |found: bool| {
+            has_token_by("gitlab.example", |_| {
+                asked.set(asked.get() + 1);
+                found
+            })
+        };
+        assert!(!look(false) && !look(false));
+        assert_eq!(asked.get(), 1);
+        // Signing in looks again.
+        forget("gitlab.example");
+        assert!(look(true) && look(true));
+        assert_eq!(asked.get(), 3);
     }
 
     #[test]

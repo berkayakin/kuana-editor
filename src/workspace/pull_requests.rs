@@ -91,7 +91,7 @@ impl Workspace {
 /// Whether a remote's host is GitHub: github.com, a server named after it, or
 /// one there's a sign-in for (GitHub Enterprise under any name). Blocking.
 fn on_github(id: &RepoId) -> bool {
-    id.host == "github.com" || id.host.split('.').any(|part| part.contains("github")) || github::token(&id.host).is_some()
+    id.host == "github.com" || id.host.split('.').any(|part| part.contains("github")) || github::has_token(&id.host)
 }
 
 #[cfg(test)]
