@@ -2440,7 +2440,7 @@ pub fn log(root: &Path, limit: usize, all: bool, path: Option<&str>) -> Result<V
     let mut extra = Vec::new();
     if all && path.is_none() {
         // Stashes are listed in the Commit view, not drawn as branches.
-        extra.extend(["--exclude=refs/stash", "--all"]);
+        extra.extend(["--exclude=refs/stash", "--exclude=refs/kuana/*", "--all"]);
     }
     if let Some(path) = path {
         extra.extend(["--follow", "--", path]);
@@ -2534,6 +2534,165 @@ fn parse_name_status(out: &str) -> Vec<CommitFile> {
         }
     }
     files
+}
+
+/// The remote whose repository has the project's pull requests: `upstream`
+/// (a fork's original, by convention), else `origin`, else the first one
+/// that names a repository.
+pub fn pull_remote(remotes: &[Remote]) -> Option<(String, crate::github::RepoId)> {
+    let id = |r: &Remote| Some((r.name.clone(), crate::github::RepoId::from_remote(&r.url)?));
+    let named = |name: &str| remotes.iter().find(|r| r.name == name).and_then(id);
+    named("upstream").or_else(|| named("origin")).or_else(|| remotes.iter().find_map(id)).filter(|(name, _)| !name.starts_with('-'))
+}
+
+/// A full commit id, so what GitHub sends can't be another argument.
+fn is_oid(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A branch name safe as an argument and in a refspec.
+fn is_plain_branch(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['-', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.chars().any(|c| c.is_control() || " ~^:?*[\\".contains(c))
+}
+
+/// Brings a pull request's commits here, under `refs/kuana/pull/N/` (no
+/// branch or file changes), and gives where it left its base: the "before"
+/// commit of its diffs.
+pub fn fetch_pull(root: &Path, remote: &str, number: u64, base_oid: &str, head_oid: &str) -> Result<String, String> {
+    if !is_oid(base_oid) || !is_oid(head_oid) {
+        return Err("GitHub named a commit in a way Git doesn't".into());
+    }
+    let has = |oid: &str| run(root, &["cat-file", "-e", &format!("{oid}^{{commit}}")]).is_ok();
+    let kept = |name: &str, oid: &str| run(root, &["update-ref", &format!("refs/kuana/pull/{number}/{name}"), oid]);
+    if !has(head_oid) {
+        let spec = format!("+refs/pull/{number}/head:refs/kuana/pull/{number}/head");
+        run(root, &["fetch", "--no-tags", remote, &spec])?;
+        if !has(head_oid) {
+            return Err("The pull request has newer commits: refresh it".into());
+        }
+    }
+    // The base by its commit: a merged pull request's base branch has moved on.
+    if !has(base_oid) {
+        run(root, &["fetch", "--no-tags", remote, &format!("+{base_oid}:refs/kuana/pull/{number}/base")])?;
+    }
+    kept("head", head_oid)?;
+    kept("base", base_oid)?;
+    // No common commit (a shallow clone, unrelated histories): the base itself.
+    Ok(run(root, &["merge-base", base_oid, head_oid]).map(|out| out.trim().to_string()).unwrap_or_else(|_| base_oid.to_string()))
+}
+
+/// The files between two commits, with their added and deleted lines
+/// (none for binary files).
+pub fn files_between(root: &Path, base: &str, head: &str) -> Result<Vec<(CommitFile, u32, u32)>, String> {
+    let diff = |what: &str| run(root, &["diff", "--no-ext-diff", "-M", what, "-z", base, head, "--"]);
+    let files = parse_name_status(&diff("--name-status")?);
+    let counts = parse_numstat(&diff("--numstat")?);
+    Ok(files
+        .into_iter()
+        .map(|file| {
+            let (added, deleted) = counts.get(&file.rel).copied().unwrap_or_default();
+            (file, added, deleted)
+        })
+        .collect())
+}
+
+/// `--numstat -z`'s counts by (new) path: `added\tdeleted\tpath`, or for a
+/// rename an empty path, then the old and the new one as fields of their own.
+fn parse_numstat(out: &str) -> std::collections::HashMap<String, (u32, u32)> {
+    let mut fields = out.split('\0');
+    let mut counts = std::collections::HashMap::new();
+    while let Some(field) = fields.next() {
+        let mut parts = field.splitn(3, '\t');
+        let (Some(added), Some(deleted), Some(path)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let path = if path.is_empty() { fields.nth(1).unwrap_or_default() } else { path };
+        counts.insert(path.to_string(), (added.trim().parse().unwrap_or(0), deleted.parse().unwrap_or(0)));
+    }
+    counts
+}
+
+/// A pull request to check out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullBranch {
+    /// The remote of the repository it's in.
+    pub remote: String,
+    pub number: u64,
+    /// Its branch's name, and whether that's in another repository.
+    pub branch: String,
+    pub fork: bool,
+}
+
+/// How `checkout_pull` went.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PullCheckout {
+    pub switched: Switched,
+    /// The branch it's on now.
+    pub branch: String,
+    /// The branch was there already and couldn't catch up with the pull
+    /// request: local changes were in the way, or it has commits of its own.
+    pub behind: bool,
+}
+
+/// Checks out a pull request: its own branch, tracking the remote's, or for
+/// one from a fork (or whose branch is gone) a local `pr-N` that pulls from
+/// the pull request. A branch of that name that's something else stays as it
+/// is and stops it.
+pub fn checkout_pull(root: &Path, pull: &PullBranch) -> Result<PullCheckout, String> {
+    let PullBranch { remote, number, branch, fork } = pull;
+    if remote.starts_with('-') || !is_plain_branch(branch) {
+        return Err(format!("Git can't check out a branch called {branch}"));
+    }
+    let exists = |name: &str| run(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
+    let config = |name: &str, key: &str| run(root, &["config", "--get", &format!("branch.{name}.{key}")]).map(|v| v.trim().to_string()).unwrap_or_default();
+    let contains = |a: &str, b: &str| run(root, &["merge-base", "--is-ancestor", a, b]).is_ok();
+    // An existing branch catches up only when nothing of its own is on it.
+    // Whether it has the pull request's commits is looked at after, not told
+    // from the merge.
+    let caught_up = |switched: Switched, branch: &str, to: &str| {
+        let _ = run(root, &["merge", "--ff-only", to]);
+        PullCheckout { switched, branch: branch.to_string(), behind: !contains(to, "HEAD") }
+    };
+    let new = |switched: Switched, branch: &str| PullCheckout { switched, branch: branch.to_string(), behind: false };
+    if !fork {
+        let theirs = format!("refs/remotes/{remote}/{branch}");
+        if run(root, &["fetch", "--no-tags", remote, &format!("+refs/heads/{branch}:{theirs}")]).is_ok() {
+            if !exists(branch) {
+                // A single-branch clone only follows its one branch, and Git
+                // tracks no other until it's told to fetch it too.
+                let fetched = run(root, &["config", "--get-all", &format!("remote.{remote}.fetch")]).unwrap_or_default();
+                if !["*", branch].iter().any(|b| fetched.contains(&format!("refs/heads/{b}:"))) {
+                    run(root, &["remote", "set-branches", "--add", remote, branch])?;
+                }
+                let tracked = format!("{remote}/{branch}");
+                return switch_carrying(root, || run(root, &["switch", "--track", "-c", branch, &tracked]).map(drop)).map(|s| new(s, branch));
+            }
+            let tracks = config(branch, "remote") == *remote && config(branch, "merge") == format!("refs/heads/{branch}");
+            let local = format!("refs/heads/{branch}");
+            if !tracks && !contains(&local, &theirs) && !contains(&theirs, &local) {
+                return Err(format!("You have another branch called {branch}: rename it, then check out the pull request"));
+            }
+            let switched = switch_carrying(root, || run(root, &["switch", branch]).map(drop))?;
+            return Ok(caught_up(switched, branch, &theirs));
+        }
+    }
+    let name = format!("pr-{number}");
+    let (head, source) = (format!("refs/kuana/pull/{number}/head"), format!("refs/pull/{number}/head"));
+    run(root, &["fetch", "--no-tags", remote, &format!("+{source}:{head}")])?;
+    if exists(&name) {
+        if config(&name, "merge") != source {
+            return Err(format!("You have another branch called {name}: rename it, then check out the pull request"));
+        }
+        let switched = switch_carrying(root, || run(root, &["switch", &name]).map(drop))?;
+        return Ok(caught_up(switched, &name, &head));
+    }
+    let switched = switch_carrying(root, || run(root, &["switch", "--no-track", "-c", &name, &head]).map(drop))?;
+    run(root, &["config", &format!("branch.{name}.remote"), remote])?;
+    run(root, &["config", &format!("branch.{name}.merge"), &source])?;
+    Ok(new(switched, &name))
 }
 
 /// The raw bytes of a file version (`HEAD:path`, `:path` for the index),
@@ -3807,5 +3966,104 @@ u UU N... 100644 100644 100644 100644 f g h conflict.js\0\
         commit(&root, "#12 Remove a\n\n# not a comment", false).unwrap();
         assert_eq!(last_commit_message(&root).unwrap(), "#12 Remove a\n\n# not a comment");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A remote with `main`, a branch `fix` as pull request 1, and a fork's
+    /// commits as 2 (its branch called `main` too); and a clone of `main`.
+    fn pulls() -> (PathBuf, PathBuf, String, String, String) {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let top = std::env::temp_dir().join(format!("kuana-pulls-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&top);
+        let origin = top.join("origin");
+        std::fs::create_dir_all(&origin).unwrap();
+        let g = |args: &[&str]| run(&origin, args).unwrap().trim().to_string();
+        let write = |name: &str, text: &str| std::fs::write(origin.join(name), text).unwrap();
+        g(&["init", "-q", "-b", "main"]);
+        g(&["config", "user.email", "t@example.com"]);
+        g(&["config", "user.name", "T"]);
+        write("a.txt", "one\ntwo\nthree\nfour\nfive\n");
+        write("gone.txt", "x\n");
+        g(&["add", "."]);
+        g(&["commit", "-qm", "first"]);
+        let first = g(&["rev-parse", "HEAD"]);
+        g(&["switch", "-qc", "fix"]);
+        g(&["mv", "a.txt", "b.txt"]);
+        write("b.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+        g(&["rm", "-q", "gone.txt"]);
+        g(&["add", "."]);
+        g(&["commit", "-qm", "fix"]);
+        let head = g(&["rev-parse", "HEAD"]);
+        g(&["update-ref", "refs/pull/1/head", "HEAD"]);
+        g(&["update-ref", "refs/pull/2/head", "HEAD"]);
+        g(&["switch", "-q", "main"]);
+        write("main.txt", "m\n");
+        g(&["add", "."]);
+        g(&["commit", "-qm", "second"]);
+        let base = g(&["rev-parse", "HEAD"]);
+        run(&top, &["clone", "-q", "--single-branch", "--no-local", "origin", "work"]).unwrap();
+        let work = top.join("work");
+        run(&work, &["config", "user.email", "t@example.com"]).unwrap();
+        run(&work, &["config", "user.name", "T"]).unwrap();
+        (top, work, first, base, head)
+    }
+
+    #[test]
+    fn pull_requests_are_fetched_without_touching_branches() {
+        let (top, work, first, base, head) = pulls();
+        assert_eq!(fetch_pull(&work, "origin", 1, &base, &head).unwrap(), first);
+        assert_eq!(run(&work, &["branch", "--format=%(refname:short)"]).unwrap().trim(), "main");
+        let files = files_between(&work, &first, &head).unwrap();
+        let find = |rel: &str| files.iter().find(|f| f.0.rel == rel).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!((find("b.txt").0.old_rel.as_deref(), find("b.txt").1, find("b.txt").2), (Some("a.txt"), 1, 0));
+        assert_eq!((find("gone.txt").0.change, find("gone.txt").2), (Change::Deleted, 1));
+        assert!(fetch_pull(&work, "origin", 1, "--upload-pack=x", &head).is_err());
+        std::fs::remove_dir_all(top).ok();
+    }
+
+    #[test]
+    fn pull_requests_check_out_without_clobbering() {
+        let (top, work, first, _, head) = pulls();
+        let at = |rev: &str| run(&work, &["rev-parse", rev]).unwrap().trim().to_string();
+        let own = PullBranch { remote: "origin".into(), number: 1, branch: "fix".into(), fork: false };
+        let done = |branch: &str, behind| PullCheckout { switched: Switched::Done, branch: branch.into(), behind };
+        assert_eq!(checkout_pull(&work, &own).unwrap(), done("fix", false));
+        assert_eq!((at("HEAD"), at("fix@{upstream}")), (head.clone(), head.clone()));
+        // Behind: caught up when checked out again.
+        run(&work, &["reset", "-q", "--hard", &first]).unwrap();
+        run(&work, &["switch", "-q", "main"]).unwrap();
+        let main = at("main");
+        assert_eq!(checkout_pull(&work, &own).unwrap(), done("fix", false));
+        assert_eq!(at("HEAD"), head);
+        // A change to a file its new commits change keeps it behind, and
+        // that's told; the change stays.
+        run(&work, &["reset", "-q", "--hard", &first]).unwrap();
+        std::fs::write(work.join("gone.txt"), "mine\n").unwrap();
+        assert_eq!(checkout_pull(&work, &own).unwrap(), done("fix", true));
+        assert_eq!((at("HEAD"), std::fs::read_to_string(work.join("gone.txt")).unwrap()), (first.clone(), "mine\n".into()));
+        run(&work, &["reset", "-q", "--hard", &head]).unwrap();
+        // A fork's `main` isn't ours.
+        let fork = PullBranch { number: 2, branch: "main".into(), fork: true, ..own.clone() };
+        assert_eq!(checkout_pull(&work, &fork).unwrap(), done("pr-2", false));
+        assert_eq!((at("HEAD"), at("main")), (head.clone(), main));
+        // Unrelated branches of the names stay.
+        run(&work, &["branch", "-q", "pr-1", "main"]).unwrap();
+        run(&work, &["branch", "-qf", "fix", "main"]).unwrap();
+        run(&work, &["branch", "-q", "--unset-upstream", "fix"]).unwrap();
+        let before = (at("fix"), at("pr-1"));
+        assert!(checkout_pull(&work, &own).unwrap_err().contains("another branch called fix"));
+        assert!(checkout_pull(&work, &PullBranch { fork: true, ..own.clone() }).unwrap_err().contains("another branch called pr-1"));
+        assert_eq!((at("fix"), at("pr-1")), before);
+        assert!(checkout_pull(&work, &PullBranch { branch: "--orphan".into(), ..own }).is_err());
+        std::fs::remove_dir_all(top).ok();
+    }
+
+    #[test]
+    fn pull_requests_live_upstream() {
+        let remote = |name: &str, url: &str| Remote { name: name.into(), url: url.into() };
+        let fork = [remote("origin", "git@github.com:me/r.git"), remote("upstream", "git@github.com:o/r.git")];
+        assert_eq!(pull_remote(&fork).map(|(n, r)| (n, r.label())), Some(("upstream".into(), "o/r".into())));
+        assert_eq!(pull_remote(&fork[..1]).map(|(n, _)| n).as_deref(), Some("origin"));
+        assert_eq!(pull_remote(&[remote("origin", "/srv/git/r.git")]), None);
     }
 }

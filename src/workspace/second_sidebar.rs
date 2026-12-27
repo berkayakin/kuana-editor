@@ -18,7 +18,7 @@ pub(super) fn restore_moved(saved: &[String]) -> Vec<SidebarMode> {
         }
     }
     // The sidebar keeps a view of its own (`can_move`).
-    if SidebarMode::ALL.iter().all(|mode| moved.contains(mode)) {
+    if SidebarMode::ALL.iter().all(|mode| *mode == SidebarMode::PullRequests || moved.contains(mode)) {
         moved.retain(|mode| *mode != SidebarMode::Files);
     }
     moved
@@ -35,7 +35,7 @@ fn view_menu(mode: SidebarMode, cx: &mut Context<Workspace>) -> impl Fn(&MouseDo
 impl Workspace {
     /// Every view there is now, in the tabs' order.
     pub(super) fn all_views(&self) -> Vec<SidebarMode> {
-        SidebarMode::ALL.into_iter().chain(self.extension_modes().iter().copied()).collect()
+        SidebarMode::ALL.into_iter().filter(|mode| *mode != SidebarMode::PullRequests || self.has_pull_requests()).chain(self.extension_modes().iter().copied()).collect()
     }
 
     pub(super) fn in_second(&self, mode: SidebarMode) -> bool {
@@ -113,7 +113,7 @@ impl Workspace {
     /// The sidebar keeps at least one of the built-in views, so it's never
     /// left with nothing (an extension's view may come and go).
     fn can_move(&self, mode: SidebarMode) -> bool {
-        !self.in_second(mode) && SidebarMode::ALL.iter().any(|other| *other != mode && !self.in_second(*other))
+        !self.in_second(mode) && SidebarMode::ALL.iter().any(|other| *other != mode && *other != SidebarMode::PullRequests && !self.in_second(*other))
     }
 
     /// Moves a view to the second sidebar and shows it there.

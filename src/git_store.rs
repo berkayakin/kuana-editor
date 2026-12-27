@@ -442,6 +442,7 @@ pub(crate) fn perform_git(dir: &Path, op: GitOp, status: &RepoStatus, auto_resol
             | GitOp::Revert(_)
             | GitOp::Checkout(_)
             | GitOp::CheckoutCommit(_)
+            | GitOp::CheckoutPull(_)
             | GitOp::EditHistory { .. }
     );
     // What the user started may ask for credentials.
@@ -700,6 +701,12 @@ fn perform(dir: &Path, op: GitOp, status: &RepoStatus) -> Result<Outcome, String
         }
         GitOp::CheckoutCommit(sha) => {
             return git::checkout_commit(dir, &sha).map(|s| switched(s, format!("Checked out {} (detached HEAD)", short(&sha))));
+        }
+        GitOp::CheckoutPull(pull) => {
+            return git::checkout_pull(dir, &pull).map(|done| {
+                let behind = if done.behind { ", without its latest commits (pull to get them)" } else { "" };
+                switched(done.switched, format!("Checked out #{} as {}{behind}", pull.number, done.branch))
+            });
         }
         GitOp::BranchAt { name, sha } => git::create_branch_at(dir, &name, &sha).map(|_| Some(format!("Created and switched to {name}"))),
         GitOp::TagAt { name, sha } => git::create_tag(dir, &name, &sha).map(|_| Some(format!("Tagged {} as {name}", short(&sha)))),

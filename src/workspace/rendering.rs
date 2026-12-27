@@ -425,6 +425,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::reload_themes))
             .on_action(cx.listener(Self::show_commit))
             .on_action(cx.listener(Self::toggle_commit))
+            .on_action(cx.listener(Self::toggle_pull_requests))
+            .on_action(cx.listener(Self::refresh_pull_requests))
             .on_action(cx.listener(Self::toggle_database))
             .on_action(cx.listener(Self::toggle_agents))
             .on_action(cx.listener(Self::new_agent_session))

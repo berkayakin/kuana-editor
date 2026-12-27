@@ -85,6 +85,7 @@ impl Workspace {
             p.set_status(Arc::new(RepoStatus::default()), cx);
         });
         self.load_diff_bases(self.editors.clone(), cx);
+        self.find_pull_source(cx);
         cx.notify();
     }
 
@@ -95,7 +96,8 @@ impl Workspace {
         let Some(repo) = self.repo(cx) else { return };
         let Some(rel) = path.strip_prefix(&repo).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { return };
         let read_rel = rel.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        // A newer request replaces one still reading, or the slower read would win.
+        self.merge_reading = Some(cx.spawn_in(window, async move |this, cx| {
             let stages = cx
                 .background_executor()
                 .spawn(async move {
@@ -105,8 +107,7 @@ impl Workspace {
                 })
                 .await;
             this.update_in(cx, |ws, window, cx| ws.open_merge(path, rel, stages, window, cx)).ok();
-        })
-        .detach();
+        }));
     }
 
     #[allow(clippy::type_complexity)]
@@ -791,7 +792,7 @@ impl Workspace {
                     GitOp::Pull(_) | GitOp::Sync(_) => "Update failed",
                     GitOp::Fetch => "Fetch failed",
                     GitOp::Commit { .. } => "Commit failed",
-                    GitOp::Checkout(_) | GitOp::CreateBranch(_) | GitOp::CheckoutCommit(_) | GitOp::BranchAt { .. } => {
+                    GitOp::Checkout(_) | GitOp::CreateBranch(_) | GitOp::CheckoutCommit(_) | GitOp::CheckoutPull(_) | GitOp::BranchAt { .. } => {
                         "Checkout failed"
                     }
                     GitOp::CherryPick(_) => "Cherry-pick failed",
@@ -821,6 +822,7 @@ impl Workspace {
                 | GitOp::Stash { .. }
                 | GitOp::Unstash { .. }
                 | GitOp::CheckoutCommit(_)
+                | GitOp::CheckoutPull(_)
                 | GitOp::BranchAt { .. }
                 | GitOp::CherryPick(_)
                 | GitOp::Revert(_)
@@ -852,6 +854,7 @@ impl Workspace {
                     | GitOp::RenameBranch { .. }
                     | GitOp::Stash { .. }
                     | GitOp::CheckoutCommit(_)
+                    | GitOp::CheckoutPull(_)
                     | GitOp::BranchAt { .. }
                     | GitOp::TagAt { .. }
                     | GitOp::CherryPick(_)
@@ -864,6 +867,9 @@ impl Workspace {
         // Staging part of a file may leave its status as it was.
         if matches!(op, GitOp::StageLines { .. } | GitOp::UnstageLines { .. }) {
             self.load_diff_bases(self.editors.clone(), cx);
+        }
+        if op.changes_remotes() {
+            self.find_pull_source(cx);
         }
         for diff in self.diff_views(cx) {
             diff.update(cx, |v, cx| v.reload(cx));

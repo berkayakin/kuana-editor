@@ -369,6 +369,7 @@ impl Workspace {
         let hidden = |mode| !self.view_shown(mode);
         if (hidden(SidebarMode::Files) && self.tree.focus_handle(cx).contains_focused(window, cx))
             || (hidden(SidebarMode::Commit) && self.git_panel.focus_handle(cx).contains_focused(window, cx))
+            || (hidden(SidebarMode::PullRequests) && self.pull_requests.focus_handle(cx).contains_focused(window, cx))
             || (hidden(SidebarMode::Database) && self.database.focus_handle(cx).contains_focused(window, cx))
             || (hidden(SidebarMode::Agents) && self.agents_view.focus_handle(cx).contains_focused(window, cx))
             || self.ext_views.iter().any(|(slot, v)| hidden(SidebarMode::Extension(*slot)) && v.focus_handle(cx).contains_focused(window, cx))
