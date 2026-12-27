@@ -240,6 +240,18 @@ secrets (`.env`, keys, certificates) are never sent, nor files an `.aiignore` na
 `"edit_predictions": false` turns it off for a language or a project, and projects in Restricted Mode
 don't get it.
 
+Models trained to **fill in the middle** suggest faster and closer to your code than chat models, and
+Kuana asks them that way by itself when the provider offers it:
+
+- **Ollama:** models whose `ollama show <model>` lists the `insert` capability.
+- **Mistral:** models its API marks for it, such as `codestral-latest`.
+- **DeepSeek:** its FIM (beta) endpoint, for the models that take it.
+
+With any other model or provider, or when the endpoint turns the request down, Kuana asks the
+model as a chat instead. It finds out once per model, so restart Kuana after replacing a local
+model with another of the same name. Only the text around the caret is sent, not the file's name,
+which chat models do get.
+
 ## Commit messages
 
 The ✦ button in the Commit view's message box (or **Write Commit Message with AI** in Find Action)

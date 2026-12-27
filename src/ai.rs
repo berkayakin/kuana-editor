@@ -9,6 +9,7 @@
 //! it a key; see `plans/ai.md`.
 
 pub mod anthropic;
+pub mod fim;
 pub mod http;
 pub mod ignore;
 pub mod message;
@@ -91,12 +92,16 @@ impl AiSettings {
 impl Choice {
     /// Starts a request on the chosen model (its `model` and, unless set,
     /// `effort` filled in).
-    pub fn stream(&self, mut request: Request) -> stream::Stream {
+    pub fn stream(&self, request: Request) -> stream::Stream {
+        stream::start(self.endpoint.clone(), self.fill_in(request))
+    }
+
+    fn fill_in(&self, mut request: Request) -> Request {
         request.model = self.model.clone();
         if request.effort.is_none() {
             request.effort = self.effort;
         }
-        stream::start(self.endpoint.clone(), request)
+        request
     }
 }
 

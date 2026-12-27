@@ -122,36 +122,63 @@ pub fn assist_code_so_far(reply: &str) -> String {
 const COMPLETION_BEFORE: usize = 8_000;
 const COMPLETION_AFTER: usize = 2_000;
 
-/// Tab completion's request: the code before and after the caret; the reply
-/// is the text to insert there.
-pub fn completion(path: &str, language: &str, before: &str, after: &str) -> Request {
-    let mut start = before.len().saturating_sub(COMPLETION_BEFORE);
-    while !before.is_char_boundary(start) {
-        start += 1;
+/// Where a completion goes: the code before and after the caret.
+pub struct CompletionContext<'a> {
+    pub path: &'a str,
+    pub language: &'a str,
+    pub before: &'a str,
+    pub after: &'a str,
+}
+
+impl<'a> CompletionContext<'a> {
+    /// What a request sends of `before` and `after`.
+    pub fn sent(&self) -> (&'a str, &'a str) {
+        let mut start = self.before.len().saturating_sub(COMPLETION_BEFORE);
+        while !self.before.is_char_boundary(start) {
+            start += 1;
+        }
+        let mut end = self.after.len().min(COMPLETION_AFTER);
+        while !self.after.is_char_boundary(end) {
+            end -= 1;
+        }
+        (&self.before[start..], &self.after[..end])
     }
-    let mut end = after.len().min(COMPLETION_AFTER);
-    while !after.is_char_boundary(end) {
-        end -= 1;
+
+    /// The rest of the caret's line.
+    pub fn rest(&self) -> &'a str {
+        self.after.split('\n').next().unwrap_or_default()
     }
+}
+
+/// Tab completion's request to a chat model (`fim` asks the ones that fill in
+/// the middle); the reply is the text to insert at the caret.
+pub fn completion(context: &CompletionContext) -> Request {
+    let CompletionContext { path, language, .. } = context;
+    let (before, after) = context.sent();
     let system = "You are a code completion engine in Kuana, a code editor. Reply with only the text to insert at \
                   <cursor/>: the most likely continuation of what's being written there, usually the rest of the \
                   line or the next few lines (at most 15), in the file's language, style and indentation. Never \
                   repeat text that's already before or after the cursor. No explanation, no Markdown fences. If \
                   nothing sensible fits, reply with nothing.";
-    let user = format!("<file path=\"{path}\" language=\"{language}\">\n{}<cursor/>{}\n</file>", &before[start..], &after[..end]);
+    let user = format!("<file path=\"{path}\" language=\"{language}\">\n{before}<cursor/>{after}\n</file>");
     let mut request = Request::simple("", system, user);
     request.max_tokens = 400;
     request.effort = Some(Effort::Low);
     request
 }
 
-/// The ghost text in a completion reply, for a caret with `rest` after it on
-/// its line: fences and an echoed cursor tag removed; text the reply repeats
-/// of the rest of the line dropped from its end; several lines only where the
-/// line has nothing after the caret (the first line otherwise). None when
-/// nothing's left.
+/// The ghost text in a chat model's completion reply: fences and an echoed
+/// cursor tag removed, then fitted (`fit_completion`).
 pub fn completion_text(reply: &str, rest: &str) -> Option<String> {
-    let text = strip_fences(reply).replace("<cursor/>", "").replace("\r\n", "\n");
+    fit_completion(&strip_fences(reply).replace("<cursor/>", ""), rest)
+}
+
+/// Fits a completion to a caret with `rest` after it on its line: text it
+/// repeats of the rest of the line dropped from its end; several lines only
+/// where the line has nothing after the caret (the first line otherwise).
+/// None when nothing's left.
+pub fn fit_completion(text: &str, rest: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
     let text = text.trim_end();
     let rest = rest.trim_end();
     let text = match text.strip_suffix(rest) {
@@ -339,12 +366,12 @@ mod tests {
 
     #[test]
     fn completions_take_the_text_around_the_caret() {
-        let request = completion("a.rs", "Rust", "fn main() {\n    let x = ", ";\n}\n");
+        let request = completion(&CompletionContext { path: "a.rs", language: "Rust", before: "fn main() {\n    let x = ", after: ";\n}\n" });
         let user = request.messages[0].text();
         assert!(user.contains("fn main() {\n    let x = <cursor/>;\n}\n"), "{user}");
         assert_eq!(request.effort, Some(Effort::Low));
         let long = "é".repeat(10_000);
-        let user = completion("a.txt", "Text", &long, &long).messages[0].text();
+        let user = completion(&CompletionContext { path: "a.txt", language: "Text", before: &long, after: &long }).messages[0].text();
         assert!(user.len() < COMPLETION_BEFORE + COMPLETION_AFTER + 200);
     }
 

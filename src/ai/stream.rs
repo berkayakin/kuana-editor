@@ -74,7 +74,7 @@ pub fn start(endpoint: Endpoint, request: Request) -> Stream {
 
 /// Posts and decodes, retrying failures worth retrying while nothing has
 /// streamed yet; `send` returns false to stop.
-fn run(endpoint: &Endpoint, request: &Request, stop: &AtomicBool, send: &mut dyn FnMut(StreamEvent) -> bool) -> Result<(), String> {
+pub(super) fn run(endpoint: &Endpoint, request: &Request, stop: &AtomicBool, send: &mut dyn FnMut(StreamEvent) -> bool) -> Result<(), String> {
     let (url, body, mut headers) = match endpoint.provider.wire {
         Wire::Anthropic => (format!("{}/messages", endpoint.url), anthropic::body(request), anthropic::beta_headers(request)),
         Wire::OpenAi(flavor) => (format!("{}/chat/completions", endpoint.url), openai::body(request, flavor), Vec::new()),

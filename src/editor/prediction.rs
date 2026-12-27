@@ -207,7 +207,7 @@ impl Editor {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let Ok(Some((request, head, version, rest))) = this.update(cx, |e, cx| {
+            let Ok(Some((prompt, head, version))) = this.update(cx, |e, cx| {
                 let doc = e.doc.read(cx);
                 let rope = doc.rope();
                 let head = e.primary_selection().head.min(rope.len_bytes());
@@ -215,23 +215,13 @@ impl Editor {
                 let snap = |at: usize| rope.char_to_byte(rope.byte_to_char(at.min(rope.len_bytes())));
                 let before = rope.byte_slice(snap(head.saturating_sub(16_000))..head).to_string();
                 let after = rope.byte_slice(head..snap(head + 4_000)).to_string();
-                let rest = after.split('\n').next().unwrap_or_default().to_string();
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let request = crate::ai::tasks::completion(&name, language.name(), &before, &after);
-                e.predicts(cx).then_some((request, head, doc.version(), rest))
+                let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let prompt = crate::ai::fim::Prompt { file, language: language.name(), before, after };
+                e.predicts(cx).then_some((prompt, head, doc.version()))
             }) else {
                 return;
             };
-            let mut stream = choice.stream(request);
-            let mut reply = String::new();
-            while let Some(event) = futures::StreamExt::next(&mut stream.events).await {
-                match event {
-                    crate::ai::StreamEvent::Text { text, .. } => reply.push_str(&text),
-                    crate::ai::StreamEvent::Error(_) => return,
-                    _ => {}
-                }
-            }
-            let Some(text) = crate::ai::tasks::completion_text(&reply, &rest) else { return };
+            let Some(text) = crate::ai::fim::suggest(choice, prompt).await else { return };
             this.update(cx, |e, cx| {
                 let doc = e.doc.read(cx);
                 if doc.version() != version || e.primary_selection().head != head || !e.predicts(cx) {
@@ -371,6 +361,32 @@ mod tests {
     use super::*;
     use crate::document::Document;
 
+    /// An editor asking the "ai" provider's local server for a suggestion
+    /// between `before` and `after`, once it shows.
+    fn suggested_by(server: &crate::ai::stream::test_server::Server, file: &str, before: &str, after: &str, cx: &mut TestAppContext) -> gpui::Entity<Editor> {
+        // Replies come from a real thread (a local server or agent process).
+        cx.executor().allow_parking();
+        crate::trust::set_trust_all(true);
+        let settings = crate::settings::Settings::parse(
+            &json!({ "edit_prediction_provider": "ai", "ai": { "provider": "ollama", "model": "big", "completion_model": "fast", "providers": { "ollama": { "url": server.url } } } }).to_string(),
+        )
+        .unwrap();
+        cx.update(|cx| cx.set_global(settings));
+        let path = std::env::temp_dir().join(file);
+        let editor = cx.new(|cx| Editor::new(Document::from_text(format!("{before}{after}"), Some(path)), cx));
+        editor.update(cx, |e, cx| {
+            e.set_selections(vec![Selection::cursor(before.len())], 0, cx);
+            e.show_prediction(cx);
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while editor.read_with(cx, |e, cx| e.shown_prediction(cx).is_none()) {
+            assert!(std::time::Instant::now() < deadline, "no suggestion came");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        editor
+    }
+
     /// With `"edit_prediction_provider": "ai"`, the model in the settings is
     /// asked what goes at the caret; its answer shows as ghost text, minus
     /// what's already after the caret, and Tab puts it in.
@@ -378,41 +394,46 @@ mod tests {
     fn your_own_model_suggests_at_the_caret(cx: &mut TestAppContext) {
         use crate::ai::stream::test_server;
 
-        // Replies come from a real thread (a local server or agent process).
-        cx.executor().allow_parking();
-
-        crate::trust::set_trust_all(true);
         let chunk = |v: Value| format!("data: {v}\n\n");
         let body = [chunk(json!({ "choices": [{ "delta": { "content": "a + b);" }, "finish_reason": "stop" }] })), "data: [DONE]\n\n".to_string()].concat();
-        let server = test_server::start(vec![(200, "text/event-stream", body)]);
-        let settings = crate::settings::Settings::parse(
-            &json!({ "edit_prediction_provider": "ai", "ai": { "provider": "ollama", "model": "big", "completion_model": "fast", "providers": { "ollama": { "url": server.url } } } }).to_string(),
-        )
-        .unwrap();
-        cx.update(|cx| cx.set_global(settings));
-        let text = "fn add(a: i32, b: i32) -> i32 {\n    sum(;\n}\n";
-        let path = std::env::temp_dir().join("kuana-ai-prediction.rs");
-        let editor = cx.new(|cx| Editor::new(Document::from_text(text.into(), Some(path)), cx));
-        let at = "fn add(a: i32, b: i32) -> i32 {\n    sum(".len();
-        editor.update(cx, |e, cx| {
-            e.set_selections(vec![Selection::cursor(at)], 0, cx);
-            e.show_prediction(cx);
-        });
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while editor.read_with(cx, |e, cx| e.prediction_inline(cx).is_none()) {
-            assert!(std::time::Instant::now() < deadline, "no suggestion came");
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        // A chat model: it can't fill in the middle, so it's asked to.
+        let abilities = json!({ "capabilities": ["completion"] }).to_string();
+        let server = test_server::start(vec![(200, "application/json", abilities), (200, "text/event-stream", body)]);
+        let before = "fn add(a: i32, b: i32) -> i32 {\n    sum(";
+        let editor = suggested_by(&server, "kuana-ai-prediction.rs", before, ";\n}\n", cx);
         editor.update(cx, |e, cx| {
             // The `;` it wrote again is the line's own; the `)` the line lacks stays.
-            assert_eq!(e.prediction_inline(cx), Some((at, "a + b)")));
+            assert_eq!(e.prediction_inline(cx), Some((before.len(), "a + b)")));
             assert!(e.accept_prediction(cx));
             assert_eq!(e.doc.read(cx).rope().to_string(), "fn add(a: i32, b: i32) -> i32 {\n    sum(a + b);\n}\n");
         });
-        let request: Value = serde_json::from_str(&server.requests.lock().unwrap()[0].1).unwrap();
+        let request: Value = serde_json::from_str(&server.requests.lock().unwrap()[1].1).unwrap();
         assert_eq!(request["model"], "fast", "the completion model, not the main one");
         assert!(request["messages"][1]["content"].as_str().unwrap().contains("    sum(<cursor/>;\n}"));
+    }
+
+    /// A model that fills in the middle gets the code around the caret as it
+    /// is; what it goes on with under the line is cut where the file has it.
+    #[gpui::test]
+    fn a_fill_in_the_middle_model_suggests_at_the_caret(cx: &mut TestAppContext) {
+        use crate::ai::stream::test_server;
+
+        let abilities = json!({ "capabilities": ["completion", "insert"] }).to_string();
+        let reply = [json!({ "response": "\n    a", "done": false }), json!({ "response": " + b\n}\n", "done": false }), json!({ "response": "", "done": true })];
+        let body: String = reply.iter().map(|v| format!("{v}\n")).collect();
+        let server = test_server::start(vec![(200, "application/json", abilities), (200, "application/x-ndjson", body)]);
+        let before = "fn add(a: i32, b: i32) -> i32 {";
+        let editor = suggested_by(&server, "kuana-ai-fim.rs", before, "\n}\n", cx);
+        editor.update(cx, |e, cx| {
+            assert_eq!(e.prediction_inline(cx), None);
+            assert_eq!(e.prediction_rows(cx), Some((0, vec!["    a + b".to_string()])));
+            assert!(e.accept_prediction(cx));
+            assert_eq!(e.doc.read(cx).rope().to_string(), "fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n");
+        });
+        let requests = server.requests.lock().unwrap();
+        assert!(requests[1].0.starts_with("POST /api/generate "));
+        let request: Value = serde_json::from_str(&requests[1].1).unwrap();
+        assert_eq!((&request["model"], &request["prompt"], &request["suffix"]), (&json!("fast"), &json!(before), &json!("\n}\n")));
     }
 
     #[gpui::test]
