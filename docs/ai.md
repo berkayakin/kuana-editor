@@ -264,8 +264,14 @@ timeout"). The message streams into the box; press the button again to stop.
 
 In the [Merge view](git.md), **Resolve with AI** asks the model about each conflict that doesn't
 combine by itself, with both sides, their common base and the lines around it, and puts the
-answers in the result as one edit you can undo. Check the result, then **Apply**. Conflicts where
-both sides changed different words are combined without the model, as **Resolve Simple** does.
+answers in the result as one edit you can undo. Check the result, then **Apply**. Conflicts whose
+sides don't disagree are combined without the model.
+
+Once a model is chosen, the Commit panel's conflict banner has **Resolve with AI** too, for every
+conflicted file at once (press it again to stop). The answers land in the files (undo them in an open
+tab; for the others, Local History keeps the text before); nothing is marked resolved until you've
+looked and press **Mark All Resolved**. Files that hold secrets (`.env`, keys, certificates) or that
+an `.aiignore` names aren't sent; it says which.
 
 ## MCP servers
 

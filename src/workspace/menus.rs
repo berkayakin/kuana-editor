@@ -1175,6 +1175,8 @@ impl Workspace {
             ToastButton::OpenInDevContainer => self.connecting.is_none() && self.primary_folder().is_some_and(|r| !crate::fs::is_remote(r)),
             ToastButton::ShowAgents => true,
             ToastButton::AlwaysUseLanguage => self.always_language.is_some(),
+            // Until the status is read again after the operation, nothing says there are none.
+            ToastButton::ResolveConflicts => self.git.read(cx).busy().is_running() || self.git_status(cx).next_conflict(None).is_some(),
         }
     }
 
@@ -1194,6 +1196,7 @@ impl Workspace {
             ToastButton::Reconnect => self.reconnect(window, cx),
             ToastButton::OpenInDevContainer => self.open_in_dev_container(&OpenInDevContainer, window, cx),
             ToastButton::AlwaysUseLanguage => self.always_use_language(cx),
+            ToastButton::ResolveConflicts => self.resolve_conflicts(&ResolveConflicts, window, cx),
             ToastButton::ShowAgents => {
                 if !self.view_shown(SidebarMode::Agents) {
                     self.toggle_agents(&ToggleAgents, window, cx);

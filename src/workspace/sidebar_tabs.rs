@@ -141,7 +141,9 @@ impl Workspace {
             theme.background = crate::ui::drop_lift(&theme).1.into();
         }
         let edge = crate::ui::island_edge(&theme);
-        let changes = self.git_status(cx).files.len();
+        // Conflicts are counted alone, in their color: they're what to look at.
+        let conflicts = self.git_status(cx).conflicted().count();
+        let changes = if conflicts > 0 { conflicts } else { self.git_status(cx).files.len() };
         let count = (changes > 0).then(|| if changes > 99 { "99+".to_string() } else { changes.to_string() });
         let modes = self.all_views();
         let mut names: Vec<String> = modes.iter().map(|m| m.label().to_string()).collect();
@@ -201,8 +203,8 @@ impl Workspace {
                         crate::ui::entity_tooltip_view(
                             &workspace,
                             move |ws, cx| {
-                                let label = match (mode, ws.git_status(cx).files.len()) {
-                                    (SidebarMode::Commit, changes) if changes > 0 => format!("Commit ({changes} changed)"),
+                                let label = match mode {
+                                    SidebarMode::Commit => super::activity_bar::commit_tab_label(&ws.git_status(cx)),
                                     _ => mode.label().to_string(),
                                 };
                                 with_keys(&label, keys.as_deref())
@@ -218,7 +220,7 @@ impl Workspace {
                         div()
                             .text_size(px(COUNT_SIZE))
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(if on { theme.accent } else { theme.text_dim })
+                            .text_color(if conflicts > 0 { theme.git_conflict } else if on { theme.accent } else { theme.text_dim })
                             .child(count),
                     )
                 })

@@ -555,6 +555,8 @@ impl Workspace {
                 (format!("activity-ext-{slot}").into(), icon)
             }
         };
+        // Conflicts take the badge over: they're what to look at.
+        let conflicts = if mode == SidebarMode::Commit { self.git_status(cx).conflicted().count() } else { 0 };
         let changes = if mode == SidebarMode::Commit { self.git_status(cx).files.len() } else { 0 };
         let bar = BarSize::of(cx);
         let (rest, hover): (Hsla, Hsla) = if on || lit { (theme.accent.into(), theme.accent.into()) } else { (theme.text_dim.into(), theme.text.into()) };
@@ -604,10 +606,7 @@ impl Workspace {
                         crate::ui::entity_tooltip_view(
                             &workspace,
                             move |ws, cx| {
-                                let label = match ws.git_status(cx).files.len() {
-                                    0 => "Commit".to_string(),
-                                    changes => format!("Commit ({changes} changed)"),
-                                };
+                                let label = commit_tab_label(&ws.git_status(cx));
                                 with_keys(&label, keys.as_deref())
                             },
                             cx,
@@ -655,7 +654,10 @@ impl Workspace {
                 )
             })
             // Uncommitted changes, so they show from the Files view too.
-            .when(changes > 0, |el| el.child(count_badge(changes, bar, &theme)))
+            .when(changes > 0, |el| {
+                let (count, fill) = if conflicts > 0 { (conflicts, theme.git_conflict) } else { (changes, theme.accent) };
+                el.child(count_badge(count, fill.into(), bar))
+            })
             .with_transition(SharedString::from(format!("{id}-shift")), on, transition::FOCUS, move |el, t| el.left(px(shift * t)));
         // The same elements selected or not, so the glide keeps its state. A
         // resting tab is a plain button: a rounded fill on hover.
@@ -862,6 +864,15 @@ fn view_tab_shape(right: bool, bar: BarSize, theme: &Theme) -> AnyElement {
     .into_any_element()
 }
 
+/// The Commit view's tooltip: how many files changed, and conflict.
+pub(super) fn commit_tab_label(status: &RepoStatus) -> String {
+    match (status.files.len(), status.conflicted().count()) {
+        (0, _) => "Commit".to_string(),
+        (changes, 0) => format!("Commit ({changes} changed)"),
+        (changes, conflicts) => format!("Commit ({changes} changed, {conflicts} with conflicts)"),
+    }
+}
+
 /// Dark or light text, whichever reads better on `fill`.
 fn badge_text(fill: Hsla) -> Hsla {
     let (dark, light) = (gpui::hsla(0., 0., 0., 0.85), gpui::hsla(0., 0., 1., 1.));
@@ -874,8 +885,7 @@ fn badge_text(fill: Hsla) -> Hsla {
 /// the icon's lower right corner, covering little of it; a count too long
 /// for the room beside the icon starts further in, so it keeps `badge_room`
 /// past the icon's edge, 6pt from the island.
-fn count_badge(count: usize, bar: BarSize, theme: &Theme) -> impl IntoElement + use<> {
-    let fill: Hsla = theme.accent.into();
+fn count_badge(count: usize, fill: Hsla, bar: BarSize) -> impl IntoElement + use<> {
     let label = if count > 99 { "99+".to_string() } else { count.to_string() };
     // Padding plus a bold digit's width (as drawn, ~0.78em) each.
     let pad = bar.badge * 0.23;

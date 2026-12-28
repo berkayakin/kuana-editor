@@ -971,7 +971,7 @@ pub fn icon_button(id: impl Into<gpui::ElementId>, icon: Icon, color: Hsla, cx: 
         .hover_bg(theme.hover)
 }
 
-pub fn text_button(id: impl Into<gpui::ElementId>, label: &'static str, primary: bool, cx: &App) -> Button {
+pub fn text_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, primary: bool, cx: &App) -> Button {
     let theme = Theme::get(cx);
     let (rest, hover) = if primary {
         (Hsla::from(theme.accent_soft), Hsla::from(theme.accent).alpha(0.24))
@@ -997,7 +997,7 @@ pub fn text_button(id: impl Into<gpui::ElementId>, label: &'static str, primary:
         // past it. Not an ellipsis: GPUI's `truncate` keeps the label's
         // full-width measurement, so it only clipped the text.
         .min_w_0()
-        .child(div().min_w_0().whitespace_normal().text_center().child(label))
+        .child(div().min_w_0().whitespace_normal().text_center().child(label.into()))
         .hover_fill(rest, hover)
 }
 

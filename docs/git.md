@@ -56,34 +56,57 @@ background fetch never does, and stays quiet instead.
   regenerated them), Git would apply the rest and keep the stash, so applying it again would
   repeat that: instead you're asked first, and can move the existing copies to the Trash and
   apply the whole stash. Anything that still applies only in part is reported as such.
-- **Merge conflicts:** a merge or rebase that stops on conflicts shows a banner in the Commit
-  panel with **Abort**. Git merges by lines, so changes to the same or neighboring lines
-  conflict even when they touch different words. Kuana runs merges with the original text in
-  the conflict markers (`zdiff3`) and **resolves simple conflicts** right away: where the two
-  sides changed different words, or made the same change, they're combined, and a file with
-  nothing left is marked resolved; the notification says how many were and how many are left
-  (turn it off with `auto_resolve_conflicts`; **Resolve Simple** in the banner does it on
-  demand). Kuana also turns on Git's rerere (unless your Git config sets it), so a conflict you
-  resolved once, in a rebase you run again, is resolved the same way the next time.
-  Click a conflicted file in the Commit panel (or right-click → **Merge…**) for the **Merge
-  view**, in a window of its own that you can move, resize or put on another display while the
-  project window stays usable: yours on the left, theirs on the right and the result between them, scrolling
-  together line by line, with what each side changed from the common version marked in its
-  gutter. The result is the file itself, editable as in its tab and with the same undo; the
-  header steps through the conflicts left (↑ / ↓), resolves the simple ones, asks your AI model
-  about the rest (**Resolve with AI**, see [AI](ai.md#resolving-conflicts)), takes **Accept
-  Yours** / **Accept Theirs** for the whole file, and **Apply** saves it and marks it resolved
-  (Escape or Cancel closes it; edits stay in the file's tab).
-  Conflicted files also open in the editor, where each conflict is tinted
-  (current side green, incoming blue) with **Accept Current / Accept Incoming / Accept Both**
-  on its first line, plus **Accept Combination** when the sides combine (also in the right-click
-  menu and Find Action). Right-click a conflicted file in the Commit panel for **Accept Yours**
-  / **Accept Theirs**, which take one version of the whole file: for binary files, lock files,
-  or a file deleted on one side (taking the deletion moves it to the Trash). Yours is your
-  work: the current branch in a merge, your commit in a rebase, your changes after a pull. Mark
-  a file resolved with ✓ on hover (Kuana asks if markers remain), then **Commit Merge** /
-  **Continue**. The merge message is filled in, and committing is blocked while conflicts
-  remain.
+- **Merge conflicts:** when a merge, rebase, pull or stash stops on conflicts, the conflicted files
+  come first in the Commit panel, in a **Merge Conflicts** section of their own, however many other
+  files changed; each says what's left in it ("2 conflicts", "deleted by them", "binary",
+  "resolved", or "not merged" for a submodule or a file whose `.gitattributes` say not to merge it:
+  Kuana asks which version stays). The Commit button's badge turns into their count, in the conflict color, and the
+  status bar names them in every view; both, the notification's **Resolve…** and **Resolve
+  Conflicts…** (Git menu, Find Action) lead to them.
+  - **What resolves by itself.** Git merges by lines, so changes to the same or neighboring lines
+    conflict even when they touch different words. Kuana combines the conflicts whose two sides
+    don't disagree: they changed different words, made the same change, one only changed the
+    indentation, or both added entries to a list whose order doesn't matter (imports, a
+    `package.json`'s or `Cargo.toml`'s dependencies, `.gitignore`, `.env`). Files with nothing
+    left are marked resolved, and the notification says how many were and how many are left (turn
+    it off with `auto_resolve_conflicts`; the banner then offers **Resolve N Simple**). It compares
+    with the version both sides started from, which it takes from Git, so this works as well for
+    a merge or pull you ran in a terminal: there the banner offers it. When Kuana can't be sure (a
+    combination that would repeat a line, or change what an indented block holds), the conflict
+    stays for you. Kuana also turns on Git's rerere (unless your Git config sets it), so a conflict you
+    resolved once, in a rebase you run again, is resolved the same way the next time.
+  - **Resolve…** in the banner goes through the rest one file after another in the **Merge view**, a
+    window of its own that you can move, resize or put on another display while the project window
+    stays usable: yours on the left, theirs on the right and the result between them, scrolling
+    together line by line, with what each side changed from the common version marked in its
+    gutter. The result is the file itself, editable as in its tab and with the same undo. **Take Yours**, **Take Both** (or
+    **Combine**) and **Take Theirs** over the columns resolve one conflict and go on to the next. The
+    header says which file this is ("File 1 of 3", ← / → for the others), steps through the
+    conflicts left (↑ / ↓), combines the simple ones, asks your AI model about the rest (**Resolve
+    with AI**, see [AI](ai.md#resolving-conflicts)) and takes **All Yours** / **All Theirs** for
+    the whole file. **Apply and Next** saves the file, marks it resolved and shows the next one
+    (Escape or Cancel closes the window; edits stay in the file's tab). Clicking a conflicted file
+    in the Commit panel opens it there directly. For a file one side deleted, or a binary one,
+    Kuana asks which version to keep.
+  - **In the editor**, each conflict is tinted (current side green, incoming blue) with
+    **Accept Current / Accept Incoming / Accept Both** on its first line, plus **Accept
+    Combination** when the sides combine (also in the right-click menu and Find Action). Where both
+    sides added something at the same place, Accept Both comes first and keeps each addition
+    whole, with the lines the two have in common (a closing brace, `#[test]`) in both.
+  - **Whole files:** right-click a conflicted file in the Commit panel for **Accept Yours** /
+    **Accept Theirs**: for binary files, lock files, or a file deleted on one side (taking the
+    deletion moves it to the Trash). Yours is your work: the current branch in a merge, your
+    commit in a rebase, your changes after a pull.
+  - **Finishing:** files without conflicts left can be marked together (**Mark N Resolved**) or
+    with ✓ on hover (Kuana asks if markers remain), then **Commit Merge** / **Continue**; **Abort**
+    goes back to before the merge. The merge message is filled in, and committing is blocked
+    while conflicts remain.
+- **Conflicts before they happen:** after a fetch (Kuana fetches in the background, `auto_fetch`),
+  Kuana compares the upstream's new commits with yours and with your uncommitted changes. When
+  updating would leave conflicts, the Commit panel names the files, with **Update Project** to bring
+  the commits in while the conflicts are few, and the branch's sync counts say so in their tooltip.
+  Nothing is merged or changed to find out, and conflicts that would resolve by themselves don't
+  count.
 - **Your changes after a pull:** when local changes don't fit over the commits a pull brings
   in, the commits still come in and the changes are put back conflicted (and kept in a stash).
   The banner says so; once the conflicts are resolved it offers **Drop Stash**.

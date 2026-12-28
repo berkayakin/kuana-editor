@@ -135,6 +135,28 @@ pub fn activate<V: Render + Focusable>(handle: &WindowHandle<ToolWindow<V>>, cx:
     handle.update(cx, |_, window, _| window.activate_window()).is_ok()
 }
 
+/// Shows another view in the window, `build`'s, under another title; None
+/// when the window is gone.
+pub fn replace<V: Render + Focusable>(
+    handle: &WindowHandle<ToolWindow<V>>,
+    title: impl Into<SharedString>,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+) -> Option<Entity<V>> {
+    let title = title.into();
+    handle
+        .update(cx, |shown, window, cx| {
+            window.set_window_title(&title);
+            shown.title = title;
+            shown.view = build(window, cx);
+            window.focus(&shown.view.focus_handle(cx), cx);
+            window.activate_window();
+            cx.notify();
+            shown.view.clone()
+        })
+        .ok()
+}
+
 /// The view a window shows, while the window is open.
 pub fn view<V: Render + Focusable>(handle: &WindowHandle<ToolWindow<V>>, cx: &App) -> Option<Entity<V>> {
     handle.read(cx).ok().map(|w| w.view.clone())

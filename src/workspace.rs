@@ -95,6 +95,7 @@ mod claude_ide;
 mod gemini_ide;
 mod commands;
 mod compare;
+mod conflicts;
 mod file_tree;
 mod folders;
 mod repos;
@@ -366,6 +367,7 @@ actions!(
         GitSync,
         /// The last commit undone, its changes staged again.
         GitUndoCommit,
+        ResolveConflicts,
         GitFetch,
         GitBranches,
         GitStash,
@@ -465,6 +467,8 @@ enum ToastButton {
     /// Put the language just picked for a file in `file_types`, for every
     /// file of its kind (`always_language`).
     AlwaysUseLanguage,
+    /// Open the first conflicted file in the Merge view; shown while there is one.
+    ResolveConflicts,
 }
 
 impl ToastButton {
@@ -478,6 +482,7 @@ impl ToastButton {
             ToastButton::OpenInDevContainer => "Open in Container",
             ToastButton::ShowAgents => "Show",
             ToastButton::AlwaysUseLanguage => "Always",
+            ToastButton::ResolveConflicts => "Resolve…",
         }
     }
 }
@@ -1080,6 +1085,10 @@ pub struct Workspace {
     /// file it merges. Closed with this window and on a project change.
     push_window: Option<(WindowHandle<ToolWindow<PushDialog>>, Subscription)>,
     merge_window: Option<(WindowHandle<ToolWindow<crate::merge_view::MergeView>>, PathBuf, Subscription)>,
+    /// The conflicts there are now were told about (`conflicts_found`).
+    conflicts_told: bool,
+    /// Resolve with AI for every conflicted file, while it works (dropped, it stops).
+    ai_conflicts: Option<Task<()>>,
     /// A conflicted file's versions being read for the Merge view (`show_merge`).
     merge_reading: Option<Task<()>>,
     /// A Push or Merge window asked for and not open yet (a window opens on the
@@ -1229,6 +1238,8 @@ impl Workspace {
         let git_panel = cx.new(GitPanel::new);
         let git_subscription = cx.subscribe_in(&git_panel, window, |ws, _, event: &GitPanelEvent, window, cx| match event {
             GitPanelEvent::Run(op) => ws.run_git(op.clone(), window, cx),
+            GitPanelEvent::Resolve => ws.resolve_conflicts(&ResolveConflicts, window, cx),
+            GitPanelEvent::ResolveWithAi => ws.resolve_all_with_ai(cx),
             GitPanelEvent::Stash => ws.git_stash(&GitStash, window, cx),
             GitPanelEvent::OpenDiff { file, staged } => ws.open_diff(file.clone(), *staged, window, cx),
             GitPanelEvent::OpenFile(path) => ws.open_path(path.clone(), window, cx),
@@ -1608,6 +1619,8 @@ impl Workspace {
             diff_return: None,
             push_window: None,
             merge_window: None,
+            conflicts_told: false,
+            ai_conflicts: None,
             merge_reading: None,
             push_opening: None,
             merge_opening: None,

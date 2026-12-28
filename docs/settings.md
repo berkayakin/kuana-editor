@@ -98,7 +98,7 @@ and theme colors.
 | `auto_update` | `true` | download new releases in the background; see [Releases and updates](install.md#updates) |
 | `auto_update_extensions` | `{}` | per extension id, `false` keeps one installed from the registry at its version; the others update by themselves ([Extensions](extensions.md)) |
 | `auto_fetch` | `true` | fetch from the remotes every few minutes while the window is in use (trusted projects only, failures stay quiet), so commits waiting to be pulled show early; see [Git](git.md) |
-| `auto_resolve_conflicts` | `true` | when a pull, merge or rebase stops on conflicts, combine the simple ones (the two sides changed different words, or made the same change) and mark files with none left resolved; see [Git](git.md) |
+| `auto_resolve_conflicts` | `true` | when a pull, merge or rebase stops on conflicts, combine the simple ones (the two sides changed different words, made the same change, or added different imports or dependencies) and mark files with none left resolved; see [Git](git.md) |
 | `pull_strategy` | unset | how Update Project combines incoming commits with yours when both branches have new ones: `"merge"`, `"rebase"` or `"ff_only"` (stop instead); unset, Git's `pull.rebase` / `pull.ff` decide, else the first such pull asks and saves the answer; see [Git](git.md) |
 
 ```jsonc

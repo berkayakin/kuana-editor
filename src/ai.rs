@@ -9,6 +9,7 @@
 //! it a key; see `plans/ai.md`.
 
 pub mod anthropic;
+pub mod conflicts;
 pub mod fim;
 pub mod http;
 pub mod ignore;

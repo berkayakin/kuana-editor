@@ -186,6 +186,9 @@ pub struct Document {
     /// Only a stand-in for a file not read yet (`Document::unloaded`).
     stand_in: bool,
     rope: Rope,
+    /// The versions of a file with merge conflicts, and how many times they
+    /// were set (what's derived from them is made again).
+    conflict_sides: (u64, Option<std::sync::Arc<crate::conflict::Sides>>),
     pub path: Option<PathBuf>,
     pub language: Language,
     /// The language was picked for this file (Select Language), so it stays
@@ -409,6 +412,7 @@ impl Document {
             id: NEXT_DOCUMENT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             stand_in: false,
             rope,
+            conflict_sides: (0, None),
             path,
             language,
             language_chosen: false,
@@ -487,6 +491,29 @@ impl Document {
 
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// The file's versions while Git has it conflicted (LF line ends), else
+    /// None. Whether that changed.
+    pub fn set_conflict_sides(&mut self, sides: Option<crate::conflict::Sides>) -> bool {
+        if self.conflict_sides.1.as_deref() == sides.as_ref() {
+            return false;
+        }
+        self.conflict_sides = (self.conflict_sides.0 + 1, sides.map(std::sync::Arc::new));
+        true
+    }
+
+    /// Changes when the conflicts found in the text may: with it, and with
+    /// the file's versions.
+    pub fn conflicts_key(&self) -> (u64, u64) {
+        (self.version, self.conflict_sides.0)
+    }
+
+    /// Finds the merge conflicts marked in the text, as it is now.
+    pub fn find_conflicts(&self) -> impl FnOnce() -> Vec<crate::conflict::Conflict> + Send + 'static {
+        let (rope, sides) = (self.rope.clone(), self.conflict_sides.1.clone());
+        let path = self.path.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        move || crate::conflict::parse_with(&rope.to_string(), &path, sides.as_deref())
     }
 
     pub fn is_dirty(&self) -> bool {

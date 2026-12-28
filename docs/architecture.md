@@ -75,7 +75,9 @@ bindings, colors, icons) are in the [contributing guide](../CONTRIBUTING.md).
 - `src/keymap.rs` — JetBrains-style key bindings
 - `src/git.rs`, `src/git_panel.rs`, `src/diff_view.rs`, `src/git_log.rs`, `src/push_dialog.rs`,
   `src/branch_picker.rs`, `src/clone_dialog.rs` — Git backend and UI
-- `src/conflict.rs`, `src/editor/conflict.rs` — merge conflict markers and their resolution
+- `src/conflict.rs`, `src/conflict/entries.rs`, `src/editor/conflict.rs`,
+  `src/workspace/conflicts.rs`, `src/ai/conflicts.rs` — merge conflict markers, combining simple
+  conflicts, and the ways through the conflicted files
 - `src/workspace/pane.rs`, `src/workspace/pane_tree.rs` — a pane (its tabs and their strip) and
   the tree of rows and columns the panes divide the editor area into
 - `src/pane_item.rs` — what a pane's tab can show: an editor, an image or a Markdown preview

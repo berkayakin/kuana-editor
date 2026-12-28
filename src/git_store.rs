@@ -41,7 +41,15 @@ pub struct GitStore {
     op_task: Option<Task<()>>,
     /// Git status asked for while a read ran (`read_status`).
     pending: StatusWork,
+    /// Files that would conflict if the branch were updated now
+    /// (`git::incoming_conflicts`), read a while after the status.
+    incoming: Arc<Vec<String>>,
+    incoming_task: Option<Task<()>>,
 }
+
+/// How long after the last status read to look for conflicts with the
+/// upstream's commits: edits and saves in a row are looked at once.
+const INCOMING_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What the store tells its workspace.
 pub enum GitEvent {
@@ -55,6 +63,9 @@ pub enum GitEvent {
         /// When it differs from the status known before.
         changed: Option<StatusChange>,
     },
+    /// Which files updating would conflict in was looked at again
+    /// (`GitStore::incoming_conflicts`).
+    IncomingRead,
     /// An operation started; its label for progress.
     Started(SharedString),
     /// An operation ended. The status is being read again, and the next
@@ -70,6 +81,8 @@ pub struct StatusChange {
     pub head_moved: bool,
     /// The files whose HEAD or index blob moved: their diff bases did.
     pub blobs_moved: HashSet<PathBuf>,
+    /// There are merge conflicts, and there were none before.
+    pub new_conflicts: bool,
 }
 
 impl EventEmitter<GitEvent> for GitStore {}
@@ -90,6 +103,8 @@ impl GitStore {
             status_task: None,
             op_task: None,
             pending: StatusWork::default(),
+            incoming: Arc::default(),
+            incoming_task: None,
         }
     }
 
@@ -104,6 +119,11 @@ impl GitStore {
 
     pub fn status(&self) -> &Arc<RepoStatus> {
         &self.status
+    }
+
+    /// Files that would conflict if the branch were updated now.
+    pub fn incoming_conflicts(&self) -> &Arc<Vec<String>> {
+        &self.incoming
     }
 
     pub fn paths(&self) -> &Arc<HashMap<PathBuf, Change>> {
@@ -181,6 +201,8 @@ impl GitStore {
         self.ignored = Arc::default();
         self.status_task = None;
         self.pending = StatusWork::default();
+        self.incoming = Arc::default();
+        self.incoming_task = None;
     }
 
     /// Reads all of `git status` again in the background: a project
@@ -232,16 +254,47 @@ impl GitStore {
         let changed = read.changed.map(|changed| {
             let (old, status) = (&self.status, &changed.status);
             let branch_moved = (&old.head_oid, &old.branch, old.ahead, old.behind) != (&status.head_oid, &status.branch, status.ahead, status.behind);
+            let new_conflicts = old.conflicted().next().is_none() && status.conflicted().next().is_some();
             self.paths = changed.paths;
             if let Some(ignored) = changed.ignored {
                 self.ignored = ignored;
             }
             self.status = Arc::new(changed.status);
             cx.notify();
-            StatusChange { branch_moved, head_moved: changed.head_moved, blobs_moved: changed.blobs_moved }
+            StatusChange { branch_moved, head_moved: changed.head_moved, blobs_moved: changed.blobs_moved, new_conflicts }
         });
-        if stashes.is_some() || changed.is_some() {
+        let news = stashes.is_some() || changed.is_some();
+        if news {
             cx.emit(GitEvent::StatusRead { stashes, changed });
+        }
+        // Another edit of a changed file leaves the status as it was, but
+        // can make or settle a conflict with the upstream.
+        if news || read.edited {
+            self.look_ahead(cx);
+        }
+    }
+
+    /// Finds the files the upstream's new commits would conflict in, a while
+    /// from now; none while there's nothing to pull or a merge is underway.
+    fn look_ahead(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.status.behind > 0 && self.status.state.is_none() && self.status.conflicted().next().is_none();
+        let Some(repo) = self.repo.clone().filter(|_| wanted) else {
+            self.incoming_task = None;
+            self.set_incoming(Vec::new(), cx);
+            return;
+        };
+        self.incoming_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(INCOMING_DELAY).await;
+            let files = cx.background_executor().spawn(async move { git::incoming_conflicts(&repo) }).await;
+            this.update(cx, |store, cx| store.set_incoming(files, cx)).ok();
+        }));
+    }
+
+    fn set_incoming(&mut self, files: Vec<String>, cx: &mut Context<Self>) {
+        if *self.incoming != files {
+            self.incoming = Arc::new(files);
+            cx.emit(GitEvent::IncomingRead);
+            cx.notify();
         }
     }
 
@@ -346,6 +399,8 @@ struct StatusRead {
     head: Option<(Option<git::CommitInfo>, Vec<git::Stash>)>,
     /// When it differs from the status shown.
     changed: Option<ChangedStatus>,
+    /// Only some paths were read, a changed file among them.
+    edited: bool,
 }
 
 struct ChangedStatus {
@@ -367,7 +422,7 @@ impl StatusRead {
         let pathspecs = if work.all { None } else { git::pathspecs(repo, work.paths.iter().map(PathBuf::as_path)) };
         let (status, head) = match pathspecs {
             // All outside the repository.
-            Some(rels) if rels.is_empty() => return StatusRead { head: None, changed: None },
+            Some(rels) if rels.is_empty() => return StatusRead { head: None, changed: None, edited: false },
             Some(rels) => {
                 let status = git::status_of(repo, &rels).map(|scoped| {
                     let mut status = known.clone();
@@ -378,6 +433,11 @@ impl StatusRead {
             }
             None => (git::status(repo), Some((git::last_commit(repo), git::stashes(repo)))),
         };
+        let status = status.map(|mut status| {
+            status.conflicts = git::read_conflicts(repo, &status);
+            status
+        });
+        let edited = status.as_ref().is_ok_and(|status| status.files.iter().any(|f| work.paths.contains(&f.path)));
         let changed = status.ok().filter(|status| status != known).map(|status| {
             let blobs = |status: &RepoStatus| -> HashMap<PathBuf, String> {
                 status.files.iter().filter_map(|f| Some((f.path.clone(), f.blobs.clone()?))).collect()
@@ -393,7 +453,7 @@ impl StatusRead {
                 status,
             }
         });
-        StatusRead { head, changed }
+        StatusRead { head, changed, edited }
     }
 }
 
@@ -411,8 +471,12 @@ pub(crate) enum Outcome {
     /// Commit & Push committed, then didn't push: it failed with `error`,
     /// or (None) the branch is behind its upstream.
     CommittedNotPushed { summary: String, error: Option<String> },
+    /// It stopped on conflicts that are the user's to resolve. `stash`: the
+    /// commit of the stash that keeps local changes which conflicted when
+    /// they were put back over new commits, until they're resolved.
+    Conflicts { message: String, stash: Option<String> },
     /// Changes put back over new commits (a pull's, a stash popped)
-    /// conflicted; the stash with commit `sha` keeps them until they're resolved.
+    /// conflicted, and all combined; the stash with commit `sha` keeps them.
     KeptStash { message: String, sha: String },
     /// Sync pulled (`message`, if any to show); there are commits to push next.
     PushNext(Option<String>),
@@ -453,30 +517,40 @@ pub(crate) fn perform_git(dir: &Path, op: GitOp, status: &RepoStatus, auto_resol
         }
         outcome => outcome?,
     };
-    if !auto_resolve || !may_conflict {
+    if !may_conflict {
         return Ok(outcome);
     }
     let conflicted: Vec<String> = git::status(dir).map(|s| s.conflicted().map(|f| f.rel.clone()).collect()).unwrap_or_default();
-    let done = match git::resolve_simple(dir, &conflicted) {
-        Ok(done) if done.resolved > 0 => done,
-        _ => return Ok(outcome),
-    };
-    let note = match done.left {
-        0 if done.resolved == 1 => "the conflict was simple and is resolved".to_string(),
-        0 => format!("all {} conflicts were simple and are resolved", done.resolved),
-        left => format!("{} resolved automatically, {left} left", conflicts(done.resolved)),
+    if conflicted.is_empty() {
+        return Ok(outcome);
+    }
+    let done = if auto_resolve { git::resolve_simple(dir, &conflicted).unwrap_or_default() } else { git::SimpleResolved::default() };
+    if done.files.len() < conflicted.len() {
+        let (message, stash) = match outcome {
+            Outcome::Done(Some(message)) => (message, None),
+            Outcome::KeptStash { message, sha } => (message, Some(sha)),
+            outcome => return Ok(outcome),
+        };
+        let message = match done.resolved {
+            0 => message,
+            n => format!("{message}; {} resolved automatically", conflicts(n)),
+        };
+        return Ok(Outcome::Conflicts { message, stash });
+    }
+    let note = match done.resolved {
+        1 => "the conflict was simple and is resolved".to_string(),
+        n => format!("all {n} conflicts were simple and are resolved"),
     };
     Ok(match outcome {
         Outcome::Done(Some(message)) => Outcome::Done(Some(format!("{message}; {note}"))),
         // Changes put back over a pull's commits that all combined: say what that means.
-        Outcome::KeptStash { message, sha } if done.left == 0 => Outcome::KeptStash {
+        Outcome::KeptStash { message, sha } => Outcome::KeptStash {
             message: match message.split_once("; ") {
                 Some((pulled, _)) => format!("{pulled}; your changes touched the same lines and were combined"),
                 None => format!("{message}; {note}"),
             },
             sha,
         },
-        Outcome::KeptStash { message, sha } => Outcome::KeptStash { message: format!("{message}; {note}"), sha },
         outcome => outcome,
     })
 }
@@ -818,6 +892,7 @@ mod tests {
                 seen.borrow_mut().push(match event {
                     GitEvent::RepoChanged => "repository".to_string(),
                     GitEvent::StatusRead { changed, .. } => format!("status{}", if changed.is_some() { " changed" } else { "" }),
+                    GitEvent::IncomingRead => "status incoming".to_string(),
                     GitEvent::Started(label) => format!("started {label}"),
                     GitEvent::Finished { op, result } => format!("finished {op:?} {}", if result.is_ok() { "ok" } else { "failed" }),
                 });

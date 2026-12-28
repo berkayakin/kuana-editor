@@ -477,7 +477,7 @@ impl Setting {
             Setting::AutoUpdate => "Download new versions from GitHub in the background. Restart to Update in the status bar installs them.",
             Setting::PullStrategy => "How incoming commits join yours once both branches have new ones. Until one is picked, your Git config's pull.rebase / pull.ff decide; without them, Update Project asks the first time.",
             Setting::AutoFetch => "Every few minutes while the window is in use, so commits waiting to be pulled show in the title bar before you edit the same lines. Only in trusted projects; failures stay quiet.",
-            Setting::AutoResolveConflicts => "When a pull, merge or rebase stops on conflicts, combine the ones where the two sides changed different words, and mark files with nothing left resolved.",
+            Setting::AutoResolveConflicts => "When a pull, merge or rebase stops on conflicts, combine the ones where the two sides don't disagree (different words changed, different imports added), and mark files with nothing left resolved.",
         }
     }
 

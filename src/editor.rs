@@ -60,7 +60,6 @@ use gpui::{
 
 use crate::{
     assets::Icon,
-    conflict::Resolution,
     document::{Document, EditKind, Selection},
     document_diff::DocumentDiff,
     git::{self, BlameLine, Hunk, HunkKind},
@@ -544,7 +543,7 @@ pub struct Editor {
     /// Each SQL statement's first row and offset, for a version (gutter ▶).
     sql_statements: derived::Derived<(u64, crate::database::script::Dialect), Vec<(usize, usize)>>,
     /// Merge conflicts for a version.
-    conflicts: derived::Derived<u64, Vec<crate::conflict::Conflict>>,
+    conflicts: derived::Derived<(u64, u64), Vec<crate::conflict::Conflict>>,
     /// Accept labels on screen last frame: (bounds, conflict start row, choice).
     conflict_hits: Vec<(Bounds<Pixels>, usize, crate::conflict::Resolution)>,
     /// Code lens titles on screen last frame, to click.
@@ -3836,7 +3835,7 @@ impl Editor {
     /// Whether the caret is in a merge conflict (as of the last frame).
     pub fn has_conflict_at_cursor(&self, cx: &App) -> bool {
         let row = self.doc.read(cx).row_of(self.primary_selection().head);
-        self.conflicts.current(&self.doc.read(cx).version()).is_some_and(|c| c.iter().any(|c| c.rows().contains(&row)))
+        self.conflicts.current(&self.doc.read(cx).conflicts_key()).is_some_and(|c| c.iter().any(|c| c.rows().contains(&row)))
     }
 
     fn line_range(&self, offset: usize, cx: &App) -> Range<usize> {
@@ -4954,10 +4953,9 @@ impl Editor {
                 // A folded header ends with a `⋯` placeholder (click to unfold).
                 let mut text_end = origin.x + shaped.width;
                 if let Some(c) = conflicts.iter().find(|c| c.start == row) {
-                    // Accept Combination (when the sides combine) · Accept Current · Accept Incoming · Accept Both
+                    // Accept Combination (when the sides combine) · Accept Current · Accept Incoming · Accept Both, the likely one first
                     let mut x = text_end + char_width * 3.;
-                    let combines = c.merged.is_some().then_some(Resolution::Combination);
-                    for resolution in combines.into_iter().chain([Resolution::Current, Resolution::Incoming, Resolution::Both]) {
+                    for resolution in c.resolutions() {
                         let label = resolution.label();
                         let line = text_system.shape_line(
                             SharedString::from(label),

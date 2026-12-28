@@ -12,14 +12,20 @@
 //! file (`AcceptDeletion`).
 //!
 //! Resolve with AI asks the model chosen in Settings → AI about each
-//! conflict that doesn't combine by itself (its sides, base and the lines
-//! around it, `ai::tasks::resolve_conflict`), all at once, then puts every
+//! conflict that doesn't combine by itself (`ai::conflicts`), then puts every
 //! answer in the result as one undoable edit, unless the result changed
 //! meanwhile.
+//!
+//! Each column's title takes that side for the conflict at the caret (the
+//! next one, off any) and goes on to the one after: the result's column is
+//! too narrow for the editor's own labels.
+//!
+//! With several files conflicted the header says which this is and steps
+//! between them, and Apply goes on to the next (the workspace shows it in
+//! the same window).
 
 use std::{sync::Arc, time::Duration};
 
-use futures::StreamExt as _;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, Render, SharedString, Subscription, Task, Window,
     div, prelude::*, px,
@@ -27,7 +33,7 @@ use gpui::{
 
 use crate::{
     assets::Icon,
-    conflict::{self, Conflict},
+    conflict::{self, Conflict, Resolution},
     document::Document,
     document_diff::DocumentDiff,
     editor::{Cancel, Editor},
@@ -40,14 +46,19 @@ pub enum MergeViewEvent {
     Apply,
     /// Resolve by taking a side that deleted the file (`yours`: your side).
     AcceptDeletion { yours: bool },
+    /// Merge the conflicted file after (or before) this one.
+    OtherFile { forward: bool },
     Close,
 }
 
 /// One side of the merge: its version of the file (None: that side deleted
 /// it) and what the conflict markers call it ("HEAD", a branch, "Stashed changes").
+#[derive(Clone)]
 pub struct Version {
     pub text: Option<String>,
     pub label: String,
+    /// What keeping this side of a conflict is to its markers.
+    pub kept: Resolution,
 }
 
 /// Where each version's lines are in the others, for scrolling together:
@@ -62,6 +73,8 @@ pub struct MergeView {
     /// Yours, the result, theirs.
     editors: [Entity<Editor>; 3],
     sides: [Version; 2],
+    /// This file's place among the conflicted ones, from 1, and how many there are.
+    place: (usize, usize),
     maps: Option<Maps>,
     /// Each editor's top line as last seen, and the one it was told to scroll to.
     tops: [Option<usize>; 3],
@@ -73,17 +86,13 @@ pub struct MergeView {
     _subscriptions: Vec<Subscription>,
 }
 
-/// Conflicts asked about at once at most; more wait for the next press.
-const AI_CONFLICTS: usize = 24;
-/// Lines around a conflict sent with it.
-const AI_CONTEXT_LINES: usize = 30;
-
 impl EventEmitter<MergeViewEvent> for MergeView {}
 
 impl MergeView {
     /// `file` is the conflicted file's editor (its tab), `base` the version
-    /// both sides started from.
-    pub fn new(file: &Entity<Editor>, base: String, yours: Version, theirs: Version, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// both sides started from. It starts at the first conflict.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(file: &Entity<Editor>, base: String, yours: Version, theirs: Version, place: (usize, usize), window: &mut Window, cx: &mut Context<Self>) -> Self {
         let language = file.read(cx).doc.read(cx).language;
         let marked = |editor: &Entity<Editor>, cx: &mut Context<Self>| {
             let doc = editor.read(cx).doc.clone();
@@ -104,7 +113,11 @@ impl MergeView {
         window.focus(&result.focus_handle(cx), cx);
         let editors = [left, result, right];
         let subscriptions = editors.iter().enumerate().map(|(i, e)| cx.observe(e, move |this, _, cx| this.scrolled(i, cx))).collect();
-        Self { editors, sides: [yours, theirs], maps: None, tops: [None; 3], expected: [None; 3], ai: None, ai_note: None, _subscriptions: subscriptions }
+        let mut view = Self { editors, sides: [yours, theirs], place, maps: None, tops: [None; 3], expected: [None; 3], ai: None, ai_note: None, _subscriptions: subscriptions };
+        if let Some(row) = view.conflicts(cx).first().map(|c| c.start) {
+            view.go_to_row(row, window, cx);
+        }
+        view
     }
 
     fn result(&self) -> &Entity<Editor> {
@@ -171,17 +184,41 @@ impl MergeView {
             rows.iter().rev().find(|&&r| r < caret).or(rows.last())
         };
         if let Some(&row) = next {
-            result.update(cx, |e, cx| {
-                let offset = e.doc.read(cx).line_start(row);
-                e.go_to(offset, window, cx);
-            });
+            self.go_to_row(row, window, cx);
         }
     }
 
-    /// Combines every conflict whose sides change different words, as one undoable edit.
-    fn resolve_simple(&mut self, cx: &mut Context<Self>) {
+    fn go_to_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.result().update(cx, |e, cx| {
-            let (text, resolved, _) = conflict::resolve_simple(&e.doc.read(cx).rope().to_string());
+            let offset = e.doc.read(cx).line_start(row);
+            e.go_to(offset, window, cx);
+        });
+    }
+
+    /// The conflict at the result's caret, or the next one, around the end.
+    fn current(&self, cx: &mut App) -> Option<Conflict> {
+        let conflicts = self.conflicts(cx);
+        let result = self.result().read(cx);
+        let caret = result.doc.read(cx).row_of(result.primary_selection().head);
+        conflicts.iter().find(|c| c.end >= caret).or(conflicts.first()).cloned()
+    }
+
+    /// Resolves the current conflict and goes on to the next.
+    fn take(&mut self, resolution: Resolution, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(start) = self.current(cx).map(|c| c.start) else { return };
+        self.result().update(cx, |e, cx| e.resolve_conflict(start, resolution, cx));
+        let conflicts = self.conflicts(cx);
+        if let Some(next) = conflicts.iter().find(|c| c.start >= start).or(conflicts.first()) {
+            self.go_to_row(next.start, window, cx);
+        }
+        window.focus(&self.result().focus_handle(cx), cx);
+    }
+
+    /// Combines every conflict that combines by itself, as one undoable edit.
+    fn resolve_simple(&mut self, cx: &mut Context<Self>) {
+        let conflicts = self.conflicts(cx);
+        self.result().update(cx, |e, cx| {
+            let (text, resolved, _) = conflict::resolve_with(&e.doc.read(cx).rope().to_string(), &conflicts, |c| c.merged.clone());
             if resolved > 0 {
                 e.replace_text(&text, cx);
             }
@@ -207,54 +244,15 @@ impl MergeView {
             let path = doc.path.as_ref().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default();
             (doc.rope().to_string(), doc.version(), path, doc.language.name())
         };
-        let conflicts = conflict::parse(&text);
-        let asked: Vec<usize> = (0..conflicts.len()).filter(|&i| conflicts[i].merged.is_none()).take(AI_CONFLICTS).collect();
-        if asked.is_empty() {
+        let conflicts = self.conflicts(cx).as_ref().clone();
+        if conflicts.iter().all(|c| c.merged.is_some()) {
             // Only simple ones (or none) left.
             self.resolve_simple(cx);
             return;
         }
-        let lines = text.split('\n').count();
-        let streams: Vec<_> = asked
-            .iter()
-            .map(|&i| {
-                let c = &conflicts[i];
-                let around = |rows: std::ops::Range<usize>| conflict::section(&text, rows);
-                let base = c.base.clone().map(around);
-                let sides = crate::ai::tasks::ConflictSides {
-                    ours: &around(c.ours.clone()),
-                    ours_label: &c.ours_label,
-                    base: base.as_deref(),
-                    theirs: &around(c.theirs.clone()),
-                    theirs_label: &c.theirs_label,
-                    before: &around(c.start.saturating_sub(AI_CONTEXT_LINES)..c.start),
-                    after: &around(c.end + 1..(c.end + 1 + AI_CONTEXT_LINES).min(lines)),
-                };
-                choice.stream(crate::ai::tasks::resolve_conflict(&path, language, &sides))
-            })
-            .collect();
+        let answer = crate::ai::conflicts::resolve(choice, path, language.to_string(), text, conflicts);
         self.ai = Some(cx.spawn(async move |this, cx| {
-            let replies = futures::future::join_all(streams.into_iter().map(|mut stream| async move {
-                let (mut reply, mut error, mut stop) = (String::new(), None, crate::ai::StopReason::EndTurn);
-                while let Some(event) = stream.events.next().await {
-                    match event {
-                        crate::ai::StreamEvent::Text { text, .. } => reply.push_str(&text),
-                        crate::ai::StreamEvent::Stop(reason) => stop = reason,
-                        crate::ai::StreamEvent::Error(message) => error = Some(message),
-                        _ => {}
-                    }
-                }
-                // Only a whole answer resolves a conflict: an empty, refused or
-                // cut-off one would drop or truncate its lines.
-                match (error, stop) {
-                    (Some(message), _) => Err(message),
-                    (None, crate::ai::StopReason::Refusal) => Err("The model declined.".to_string()),
-                    (None, crate::ai::StopReason::MaxTokens) => Err("The answer was cut off.".to_string()),
-                    (None, _) if reply.trim().is_empty() => Err("The model sent nothing back.".to_string()),
-                    (None, _) => crate::ai::tasks::conflict_resolution(&reply).ok_or_else(|| "The answer still had conflict markers.".to_string()),
-                }
-            }))
-            .await;
+            let answer = answer.await;
             this.update(cx, |this, cx| {
                 this.ai = None;
                 let result = this.result().clone();
@@ -262,26 +260,15 @@ impl MergeView {
                     this.note("The result changed while the AI worked; nothing was applied.".into(), cx);
                     return;
                 }
-                let failure = replies.iter().find_map(|r| r.as_ref().err()).cloned();
-                let answers: std::collections::HashMap<usize, Result<String, String>> = asked.iter().copied().zip(replies).collect();
-                let mut index = 0;
-                let (text, resolved, left) = conflict::resolve_with(&text, &conflicts, |c| {
-                    index += 1;
-                    match answers.get(&(index - 1)) {
-                        Some(answer) => answer.as_ref().ok().cloned(),
-                        // Not asked: simple ones combine as Resolve Simple does.
-                        None => c.merged.clone(),
-                    }
-                });
-                if resolved > 0 {
-                    result.update(cx, |e, cx| e.replace_text(&text, cx));
+                if answer.resolved > 0 {
+                    result.update(cx, |e, cx| e.replace_text(&answer.text, cx));
                 }
-                let mut note = match (resolved, left) {
+                let mut note = match (answer.resolved, answer.left) {
                     (0, _) => "The AI resolved nothing.".to_string(),
                     (n, 0) => format!("The AI resolved {n} conflict{}: check the result, then Apply.", if n == 1 { "" } else { "s" }),
                     (n, l) => format!("The AI resolved {n}; {l} left."),
                 };
-                if let Some(why) = failure {
+                if let Some(why) = answer.failure {
                     note.push_str(&format!(" ({why})"));
                 }
                 this.note(note, cx);
@@ -311,7 +298,9 @@ impl MergeView {
         cx.emit(MergeViewEvent::Close);
     }
 
-    fn column(&self, i: usize, title: &str, label: Option<&str>, deleted: bool, theme: &Theme) -> impl IntoElement {
+    /// `take`: what its buttons do with the current conflict.
+    fn column(&self, i: usize, title: &str, label: Option<&str>, deleted: bool, take: &[(&'static str, &'static str, Resolution)], cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &Theme::get(cx).clone();
         // Modern: a title over an island. Classic: flush squares side by
         // side, a separator line between them and under each title's strip.
         let line = crate::ui::separator(theme);
@@ -328,13 +317,21 @@ impl MergeView {
                     .flex_shrink_0()
                     .items_center()
                     .gap_1p5()
-                    .map(|el| if theme.classic { el.h(px(28.)).px_3().border_b_1().border_color(line) } else { el.px_1() })
+                    // As tall without its buttons, so the text under it stays.
+                    .h(px(28.))
+                    .map(|el| if theme.classic { el.px_3().border_b_1().border_color(line) } else { el.px_1() })
                     .text_size(px(12.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(title.to_string()))
                     .when_some(label.filter(|l| !l.is_empty()), |el, label| {
                         el.child(div().min_w_0().truncate().text_color(theme.text_dim).child(label.to_string()))
                     })
-                    .when(deleted, |el| el.child(div().text_color(theme.git_deleted).child("deleted on this side"))),
+                    .when(deleted, |el| el.child(div().text_color(theme.git_deleted).child("deleted on this side")))
+                    .child(div().flex_1())
+                    .children(take.iter().map(|&(button, tip, resolution)| {
+                        text_button(button, button, false, cx)
+                            .tooltip(move |_, cx| tooltip_view(tip, cx))
+                            .on_click(cx.listener(move |this, _, window, cx| this.take(resolution, window, cx)))
+                    })),
             )
             .child(crate::ui::area(theme).flex_1().min_h_0().overflow_hidden().child(self.editors[i].clone()))
     }
@@ -363,13 +360,32 @@ impl Focusable for MergeView {
 impl Render for MergeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx).clone();
-        let left = self.conflicts(cx).len();
+        let conflicts = self.conflicts(cx);
+        let (left, simple) = (conflicts.len(), conflicts.iter().filter(|c| c.merged.is_some()).count());
+        let (place, files) = self.place;
         let status = match left {
             0 => "No conflicts left".to_string(),
             1 => "1 conflict left".to_string(),
             n => format!("{n} conflicts left"),
         };
-        let button = |id: &'static str, label: &'static str, primary: bool, cx: &mut Context<Self>| text_button(id, label, primary, cx);
+        // For the conflict the buttons over the columns are about.
+        let current = self.current(cx);
+        let side = |i: usize| (self.sides[i].text.is_some() && current.is_some()).then_some(self.sides[i].kept);
+        let yours: Vec<_> = side(0).map(|kept| ("Take Yours", "Resolve this conflict with your side, and go to the next", kept)).into_iter().collect();
+        let theirs: Vec<_> = side(1).map(|kept| ("Take Theirs", "Resolve this conflict with their side, and go to the next", kept)).into_iter().collect();
+        let both: Vec<_> = current
+            .iter()
+            .map(|c| match c.merged {
+                Some(_) => ("Combine", "Resolve this conflict with both sides' changes, and go to the next", Resolution::Combination),
+                None => ("Take Both", "Keep both sides of this conflict, one after the other, and go to the next", Resolution::Both),
+            })
+            .collect();
+        let button = |id: &'static str, label: &str, primary: bool, cx: &mut Context<Self>| text_button(id, label.to_string(), primary, cx);
+        let other = |id: &'static str, icon: Icon, tip: &'static str, forward: bool, cx: &mut Context<Self>| {
+            icon_button(id, icon, theme.text_muted.into(), cx)
+                .tooltip(move |_, cx| tooltip_view(tip, cx))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(MergeViewEvent::OtherFile { forward })))
+        };
         let version = self.result().read(cx).doc.read(cx).version();
         let ai_note = self.ai_note.as_ref().filter(|(v, _)| *v == version || self.ai.is_some()).map(|(_, n)| n.clone());
         let step = |id: &'static str, icon: Icon, tip: &'static str, forward: bool, cx: &mut Context<Self>| {
@@ -390,32 +406,48 @@ impl Render for MergeView {
                 div()
                     .flex()
                     .flex_shrink_0()
+                    // In a narrow window the buttons go under the rest.
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .px_3()
                     .when(theme.classic, |el| el.pb_2())
                     .child(icon_el(Icon::GitCompare, px(15.), theme.text_muted.into()))
+                    .when(files > 1, |el| {
+                        el.child(other("merge-file-previous", Icon::ArrowLeft, "Previous Conflicted File", false, cx))
+                            .child(div().flex_shrink_0().text_size(px(12.)).text_color(theme.text_muted).child(format!("File {place} of {files}")))
+                            .child(other("merge-file-next", Icon::ArrowRight, "Next Conflicted File", true, cx))
+                    })
                     .child(div().text_size(px(12.)).text_color(if left == 0 { theme.text_dim } else { theme.git_conflict }).child(status))
                     .child(step("merge-previous", Icon::ChevronUp, "Previous Conflict", false, cx))
                     .child(step("merge-next", Icon::ChevronDown, "Next Conflict", true, cx))
                     .when_some(ai_note, |el, note| el.child(div().min_w_0().truncate().text_size(px(12.)).text_color(theme.text_dim).child(note)))
-                    .child(div().flex_1())
-                    .when(left > 0 || self.ai.is_some(), |el| {
-                        el.child(
-                            button("merge-ai", if self.ai.is_some() { "Resolving… (Stop)" } else { "Resolve with AI" }, false, cx)
-                                .tooltip(|_, cx| tooltip_view("Ask the AI model to resolve the conflicts; check the result before Apply", cx))
-                                .on_click(cx.listener(|this, _, _, cx| this.resolve_with_ai(cx))),
-                        )
-                    })
                     .child(
-                        button("merge-simple", "Resolve Simple", false, cx)
-                            .tooltip(|_, cx| tooltip_view("Combine the conflicts where both sides changed different words", cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.resolve_simple(cx))),
-                    )
-                    .child(button("merge-yours", "Accept Yours", false, cx).on_click(cx.listener(|this, _, _, cx| this.accept(true, cx))))
-                    .child(button("merge-theirs", "Accept Theirs", false, cx).on_click(cx.listener(|this, _, _, cx| this.accept(false, cx))))
-                    .child(button("merge-cancel", "Cancel", false, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(MergeViewEvent::Close))))
-                    .child(button("merge-apply", "Apply", true, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(MergeViewEvent::Apply)))),
+                        div()
+                            .flex()
+                            .flex_grow(1.)
+                            .justify_end()
+                            .gap_2()
+                            .when(left > 0 || self.ai.is_some(), |el| {
+                                el.child(
+                                    button("merge-ai", if self.ai.is_some() { "Resolving… (Stop)" } else { "Resolve with AI" }, false, cx)
+                                        .tooltip(|_, cx| tooltip_view("Ask the AI model to resolve the conflicts; check the result before Apply", cx))
+                                        .on_click(cx.listener(|this, _, _, cx| this.resolve_with_ai(cx))),
+                                )
+                            })
+                            // Only where it does something.
+                            .when(simple > 0, |el| {
+                                el.child(
+                                    button("merge-simple", &format!("Resolve {simple} Simple"), false, cx)
+                                        .tooltip(|_, cx| tooltip_view("Combine the conflicts where the two sides don't disagree: different words, the same change, imports both added", cx))
+                                        .on_click(cx.listener(|this, _, _, cx| this.resolve_simple(cx))),
+                                )
+                            })
+                            .child(button("merge-yours", "All Yours", false, cx).tooltip(|_, cx| tooltip_view("Make the result your version of the whole file", cx)).on_click(cx.listener(|this, _, _, cx| this.accept(true, cx))))
+                            .child(button("merge-theirs", "All Theirs", false, cx).tooltip(|_, cx| tooltip_view("Make the result their version of the whole file", cx)).on_click(cx.listener(|this, _, _, cx| this.accept(false, cx))))
+                            .child(button("merge-cancel", "Cancel", false, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(MergeViewEvent::Close))))
+                            .child(button("merge-apply", if files > 1 { "Apply and Next" } else { "Apply" }, true, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(MergeViewEvent::Apply)))),
+                    ),
             )
             .child(
                 div()
@@ -423,9 +455,9 @@ impl Render for MergeView {
                     .min_h_0()
                     .flex()
                     .map(|el| if theme.classic { el.border_t_1().border_color(crate::ui::separator(&theme)) } else { el.px_3().gap_2() })
-                    .child(self.column(0, "Yours", Some(&self.sides[0].label), self.sides[0].text.is_none(), &theme))
-                    .child(self.column(1, "Result", None, false, &theme))
-                    .child(self.column(2, "Theirs", Some(&self.sides[1].label), self.sides[1].text.is_none(), &theme)),
+                    .child(self.column(0, "Yours", Some(&self.sides[0].label), self.sides[0].text.is_none(), &yours, cx))
+                    .child(self.column(1, "Result", None, false, &both, cx))
+                    .child(self.column(2, "Theirs", Some(&self.sides[1].label), self.sides[1].text.is_none(), &theirs, cx)),
             )
     }
 }
@@ -456,8 +488,8 @@ mod tests {
         let file = cx.new(|cx| Editor::new(Document::from_text(text.to_string(), None), cx));
         let cx = cx.add_empty_window();
         let view = cx.update(|window, cx| {
-            let version = |t: &str| Version { text: Some(t.to_string()), label: String::new() };
-            cx.new(|cx| MergeView::new(&file, String::new(), version("x = 1\n"), version("x = 2\n"), window, cx))
+            let version = |t: &str, kept| Version { text: Some(t.to_string()), label: String::new(), kept };
+            cx.new(|cx| MergeView::new(&file, String::new(), version("x = 1\n", Resolution::Current), version("x = 2\n", Resolution::Incoming), (1, 1), window, cx))
         });
         view.update(cx, |v, cx| v.resolve_with_ai(cx));
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
@@ -475,6 +507,35 @@ mod tests {
         // One undo step takes both back.
         file.update(cx, |e, cx| e.undo_step(cx));
         assert_eq!(file.read_with(cx, |e, cx| e.doc.read(cx).rope().to_string()), text);
+    }
+
+    /// Taking a side resolves the conflict at hand and goes on to the next.
+    #[gpui::test]
+    fn sides_are_taken_one_conflict_after_another(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::blank_for_tests());
+            cx.set_global(crate::settings::Settings::default());
+        });
+        let conflict = |n: usize| format!("<<<<<<< HEAD\nours {n}\n=======\ntheirs {n}\n>>>>>>> t\n");
+        let text = format!("a\n{}b\n{}c\n{}", conflict(1), conflict(2), conflict(3));
+        let file = cx.new(|cx| Editor::new(Document::from_text(text, None), cx));
+        let cx = cx.add_empty_window();
+        let view = cx.update(|window, cx| {
+            // As in a rebase: yours are the markers' second side.
+            let version = |kept| Version { text: Some(String::new()), label: String::new(), kept };
+            cx.new(|cx| MergeView::new(&file, String::new(), version(Resolution::Incoming), version(Resolution::Current), (1, 1), window, cx))
+        });
+        let take = |i: usize, cx: &mut gpui::VisualTestContext| {
+            view.update_in(cx, |v, window, cx| v.take(v.sides[i].kept, window, cx));
+        };
+        // From the second: then the third, then around to the first.
+        view.update_in(cx, |v, window, cx| v.step(true, window, cx));
+        take(0, cx);
+        take(1, cx);
+        view.update_in(cx, |v, window, cx| v.take(Resolution::Both, window, cx));
+        assert_eq!(file.read_with(cx, |e, cx| e.doc.read(cx).rope().to_string()), "a\nours 1\ntheirs 1\nb\ntheirs 2\nc\nours 3\n");
+        // Nothing left: nothing happens.
+        take(0, cx);
     }
 
     #[test]

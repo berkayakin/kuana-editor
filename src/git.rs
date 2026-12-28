@@ -96,9 +96,75 @@ pub struct RepoStatus {
     pub ignored: Vec<PathBuf>,
     /// A merge or rebase that stopped and waits to be continued or aborted.
     pub state: Option<RepoState>,
+    /// What's left in each conflicted file, by its `rel` (`read_conflicts`).
+    pub conflicts: HashMap<String, ConflictInfo>,
+}
+
+/// Why a file conflicts, which says how it's resolved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConflictKind {
+    /// Both sides changed its text: marked in the file.
+    Text,
+    /// Changed on both sides, and not text: one version or the other.
+    Binary,
+    /// Changed on both sides and left at one version without a marker: a file
+    /// whose attributes say not to merge it (`*.lock -merge`), a submodule,
+    /// or one that's gone from the folder.
+    Unmerged,
+    /// You deleted it, they changed it; and the other way round.
+    DeletedByYou,
+    DeletedByThem,
+}
+
+/// A conflicted file: what's left to resolve in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConflictInfo {
+    pub kind: ConflictKind,
+    /// Conflicts still marked in its text.
+    pub left: usize,
+    /// Those of them that combine by themselves (Resolve Simple).
+    pub simple: usize,
+}
+
+impl ConflictInfo {
+    /// No markers left: only to be marked resolved.
+    pub fn ready(&self) -> bool {
+        self.kind == ConflictKind::Text && self.left == 0
+    }
+
+    /// "3 conflicts", "deleted by them".
+    pub fn label(&self) -> String {
+        match self.kind {
+            ConflictKind::Text if self.left == 0 => "resolved".into(),
+            ConflictKind::Text if self.left == 1 => "1 conflict".into(),
+            ConflictKind::Text => format!("{} conflicts", self.left),
+            ConflictKind::Binary => "binary".into(),
+            ConflictKind::Unmerged => "not merged".into(),
+            ConflictKind::DeletedByYou => "deleted by you".into(),
+            ConflictKind::DeletedByThem => "deleted by them".into(),
+        }
+    }
 }
 
 impl RepoStatus {
+    /// Conflicted files with no conflict left in them, to mark resolved.
+    pub fn conflicts_ready(&self) -> Vec<String> {
+        self.conflicted().filter(|f| self.conflicts.get(&f.rel).is_some_and(ConflictInfo::ready)).map(|f| f.rel.clone()).collect()
+    }
+
+    /// Conflicts Resolve Simple would combine, in all files.
+    pub fn simple_conflicts(&self) -> usize {
+        self.conflicts.values().map(|c| c.simple).sum()
+    }
+
+    /// The conflicted file to resolve next: the first with something left
+    /// after `after` in the list, around its end.
+    pub fn next_conflict(&self, after: Option<&str>) -> Option<&FileStatus> {
+        let open = |f: &&FileStatus| Some(f.rel.as_str()) != after && !self.conflicts.get(&f.rel).is_some_and(ConflictInfo::ready);
+        let later = self.conflicted().filter(open).find(|f| after.is_none_or(|a| f.rel.as_str() > a));
+        later.or_else(|| self.conflicted().find(open))
+    }
+
     pub fn staged(&self) -> impl Iterator<Item = &FileStatus> {
         self.files.iter().filter(|f| f.staged.is_some() && f.staged != Some(Change::Conflicted))
     }
@@ -2000,15 +2066,157 @@ pub struct SimpleResolved {
     pub files: Vec<String>,
 }
 
-/// Combines the conflicts in `rels` whose two sides change different words
+/// Conflicted files' versions, from the index's conflict stages, as they're
+/// stored; None where one side deleted the file, or for what isn't text.
+pub fn conflict_sides(root: &Path, rels: &[String]) -> Vec<Option<crate::conflict::Sides>> {
+    let specs: Vec<String> = rels.iter().flat_map(|rel| (1..=3).map(move |stage| format!(":{stage}:{rel}"))).collect();
+    let Ok(blobs) = read_blobs(root, &specs) else { return vec![None; rels.len()] };
+    let text = |blob: &Option<Vec<u8>>| blob.as_ref().and_then(|b| String::from_utf8(b.clone()).ok()).filter(|t| !t.contains('\0'));
+    blobs
+        .chunks(3)
+        .map(|stages| {
+            // Both added it: it has no base.
+            let base = if stages[0].is_some() { text(&stages[0])? } else { String::new() };
+            Some(crate::conflict::Sides { base, ours: text(&stages[1])?, theirs: text(&stages[2])? })
+        })
+        .collect()
+}
+
+/// What's left to resolve in each conflicted file of `status`. Blocking: it
+/// reads the files and their versions.
+pub fn read_conflicts(root: &Path, status: &RepoStatus) -> HashMap<String, ConflictInfo> {
+    /// More files than this only get their kind and count (a merge gone very wrong).
+    const WITH_SIDES: usize = 200;
+    let files: Vec<&FileStatus> = status.conflicted().collect();
+    if files.is_empty() {
+        return HashMap::new();
+    }
+    let rels: Vec<String> = files.iter().take(WITH_SIDES).map(|f| f.rel.clone()).collect();
+    let mut sides = conflict_sides(root, &rels).into_iter();
+    let yours = Side::yours(status.state);
+    let mut infos: HashMap<String, ConflictInfo> = files
+        .into_iter()
+        .map(|file| {
+            let sides = sides.next().flatten();
+            // The stages' ids; a stage that isn't there is all zeros.
+            let stages: Vec<bool> = file.blobs.as_deref().unwrap_or_default().split(' ').map(|oid| oid.chars().any(|c| c != '0')).collect();
+            let has = |side: Side| stages.get(if side == Side::Ours { 1 } else { 2 }).copied().unwrap_or(true);
+            let kind = match (has(yours), has(yours.other())) {
+                (false, _) => ConflictKind::DeletedByYou,
+                (_, false) => ConflictKind::DeletedByThem,
+                _ => ConflictKind::Text,
+            };
+            let mut info = ConflictInfo { kind, left: 0, simple: 0 };
+            if kind == ConflictKind::Text {
+                match crate::fs::read(&file.path) {
+                    Ok(bytes) if crate::encoding::looks_binary(&bytes[..bytes.len().min(8000)]) => info.kind = ConflictKind::Binary,
+                    Ok(bytes) => {
+                        let text = String::from_utf8_lossy(&bytes);
+                        let (_, simple, left) = crate::conflict::resolve_simple(&text, &file.rel, sides.as_ref());
+                        // `resolve_simple` below leaves other encodings alone.
+                        let simple_here = if matches!(text, std::borrow::Cow::Borrowed(_)) { simple } else { 0 };
+                        (info.left, info.simple) = (simple + left, simple_here);
+                    }
+                    Err(_) => info.kind = ConflictKind::Unmerged,
+                }
+            }
+            (file.rel.clone(), info)
+        })
+        .collect();
+    let ready: Vec<String> = infos.iter().filter(|(_, info)| info.ready()).map(|(rel, _)| rel.clone()).collect();
+    for rel in never_merged(root, &ready) {
+        if let Some(info) = infos.get_mut(&rel) {
+            info.kind = ConflictKind::Unmerged;
+        }
+    }
+    infos
+}
+
+/// Those of the conflicted files `rels`, which have no markers, that Git
+/// didn't try to merge (their `merge` attribute) and that still are one
+/// side's version: nobody has resolved them yet.
+fn never_merged(root: &Path, rels: &[String]) -> Vec<String> {
+    if rels.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec!["check-attr", "-z", "merge", "--"];
+    args.extend(rels.iter().map(String::as_str));
+    // "<path>\0merge\0<value>\0" for each.
+    let out = run(root, &args).unwrap_or_default();
+    let fields: Vec<&str> = out.split('\0').collect();
+    let rels: Vec<String> = fields.as_chunks::<3>().0.iter().filter(|[_, _, value]| !matches!(*value, "unspecified" | "set" | "text")).map(|[rel, ..]| rel.to_string()).collect();
+    let specs: Vec<String> = rels.iter().flat_map(|rel| [format!(":2:{rel}"), format!(":3:{rel}")]).collect();
+    if specs.is_empty() {
+        return Vec::new();
+    }
+    let Ok(blobs) = read_blobs(root, &specs) else { return Vec::new() };
+    // Checked out, the file can have other line ends than the index.
+    let text = |bytes: &[u8]| crate::encoding::to_lf(String::from_utf8_lossy(bytes).into_owned());
+    let untouched = |rel: &str, sides: &[Option<Vec<u8>>]| {
+        crate::fs::read(root.join(rel)).is_ok_and(|now| sides.iter().flatten().any(|side| *side == now || text(side) == text(&now)))
+    };
+    rels.iter().zip(blobs.chunks(2)).filter(|(rel, sides)| untouched(rel, sides)).map(|(rel, _)| rel.clone()).collect()
+}
+
+/// Files that would conflict if the upstream's new commits came in now:
+/// changed there since the branches parted, and here too (committed or not),
+/// in ways that don't combine. Compares the files' texts itself, so nothing
+/// is fetched, written or merged; renames aren't followed. Blocking.
+pub fn incoming_conflicts(root: &Path) -> Vec<String> {
+    const MAX_FILES: usize = 200;
+    const MAX_BYTES: usize = 1024 * 1024;
+    let Ok(base) = run(root, &["merge-base", "HEAD", "@{upstream}"]) else { return Vec::new() };
+    let base = base.trim().to_string();
+    let changed = |to: &[&str]| -> std::collections::BTreeSet<String> {
+        let out = run(root, &[&["diff", "--name-only", "--no-renames", "-z", &base], to, &["--"]].concat()).unwrap_or_default();
+        out.split('\0').filter(|rel| !rel.is_empty()).map(str::to_string).collect()
+    };
+    let theirs = changed(&["@{upstream}"]);
+    if theirs.is_empty() {
+        return Vec::new();
+    }
+    // Against the working tree: commits and changes not committed yet.
+    let both: Vec<String> = changed(&[]).intersection(&theirs).take(MAX_FILES).cloned().collect();
+    let specs: Vec<String> = both.iter().flat_map(|rel| [format!("{base}:{rel}"), format!("@{{upstream}}:{rel}")]).collect();
+    let Ok(blobs) = read_blobs(root, &specs) else { return Vec::new() };
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).ok().filter(|t| !t.contains('\0')).map(crate::encoding::to_lf);
+    let clashes = |rel: &str, base: &Option<Vec<u8>>, theirs: &Option<Vec<u8>>| {
+        let ours = crate::fs::read(root.join(rel)).ok();
+        match (&ours, theirs) {
+            (None, None) => false,
+            (Some(ours), Some(theirs)) if ours == theirs => false,
+            (Some(ours), Some(theirs)) if ours.len().max(theirs.len()) <= MAX_BYTES => {
+                match (base.as_deref().map_or(Some(String::new()), &text), text(ours), text(theirs)) {
+                    (Some(base), Some(ours), Some(theirs)) => crate::conflict::unresolved(rel, &crate::conflict::Sides { base, ours, theirs }) > 0,
+                    // Not text: one version or the other.
+                    _ => true,
+                }
+            }
+            // Too big to compare here: not known, so not said.
+            (Some(_), Some(_)) => false,
+            // Deleted on one side, changed on the other.
+            _ => true,
+        }
+    };
+    both.iter().zip(blobs.chunks(2)).filter(|(rel, blobs)| clashes(rel, &blobs[0], &blobs[1])).map(|(rel, _)| rel.clone()).collect()
+}
+
+/// Combines the conflicts in `rels` that combine by themselves
 /// (`conflict::resolve_simple`), and marks files with none left resolved.
 /// Files that aren't UTF-8 text are left alone.
 pub fn resolve_simple(root: &Path, rels: &[String]) -> Result<SimpleResolved, String> {
     let mut done = SimpleResolved::default();
-    for rel in rels {
+    for (rel, sides) in rels.iter().zip(conflict_sides(root, rels)) {
         let path = root.join(rel);
-        let Ok(text) = crate::fs::read_to_string(&path) else { continue };
-        let (resolved, n, left) = crate::conflict::resolve_simple(&text);
+        let Ok(bytes) = crate::fs::read(&path) else { continue };
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(e) => {
+                done.left += crate::conflict::parse(&String::from_utf8_lossy(e.as_bytes())).len();
+                continue;
+            }
+        };
+        let (resolved, n, left) = crate::conflict::resolve_simple(&text, rel, sides.as_ref());
         done.left += left;
         if n == 0 {
             continue;
@@ -2056,6 +2264,13 @@ impl Side {
         }
     }
 
+    pub fn other(self) -> Side {
+        match self {
+            Side::Ours => Side::Theirs,
+            Side::Theirs => Side::Ours,
+        }
+    }
+
     fn stage(self) -> &'static str {
         match self {
             Side::Ours => "2",
@@ -2072,8 +2287,11 @@ pub fn accept_side(root: &Path, rels: &[String], side: Side) -> Result<(), Strin
     for rel in rels {
         // Each unmerged stage that exists: "<mode> <sha> <stage>\t<path>".
         let out = run(root, &["ls-files", "--unmerged", "-z", "--", &format!(":(literal){rel}")])?;
-        let has_side = out.split('\0').any(|entry| entry.split('\t').next().and_then(|meta| meta.split(' ').nth(2)) == Some(side.stage()));
-        if has_side {
+        let stages = out.split('\0').filter_map(|entry| Some(entry.split('\t').next()?.split(' ').collect::<Vec<_>>()));
+        let of_side = stages.filter(|meta| meta.get(2) == Some(&side.stage())).map(|meta| (meta[0].to_string(), meta[1].to_string())).next();
+        if let Some((mode, commit)) = of_side.as_ref().filter(|(mode, _)| mode == SUBMODULE) {
+            accept_submodule(root, rel, mode, commit)?;
+        } else if of_side.is_some() {
             let flag = if side == Side::Ours { "--ours" } else { "--theirs" };
             run(root, &["--literal-pathspecs", "checkout", flag, "--", rel])?;
             mark_resolved(root, std::slice::from_ref(rel))?;
@@ -2086,6 +2304,21 @@ pub fn accept_side(root: &Path, rels: &[String], side: Side) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+/// A submodule's mode in the index and in trees.
+const SUBMODULE: &str = "160000";
+
+/// Takes `commit` for a conflicted submodule. `git checkout --theirs` says
+/// it worked there and changes nothing, so its own repository is switched.
+fn accept_submodule(root: &Path, rel: &str, mode: &str, commit: &str) -> Result<(), String> {
+    let folder = root.join(rel);
+    // One that was never fetched has no repository to switch.
+    if folder.join(".git").exists_on_host() {
+        run(&folder, &["checkout", "--quiet", "--detach", commit]).map_err(|e| format!("couldn't switch the submodule {rel}: {e}"))?;
+        return mark_resolved(root, &[rel.to_string()]);
+    }
+    run(root, &["update-index", "--cacheinfo", &format!("{mode},{commit},{rel}")]).map(drop)
 }
 
 // ---- History edits ----------------------------------------------------------------
@@ -3641,6 +3874,180 @@ u UU N... 100644 100644 100644 100644 f g h conflict.js\0\
         assert_eq!(read("gone.txt"), "changed\n");
         assert!(conflicted().is_empty());
         continue_op(&root, RepoState::Merging).unwrap();
+        assert_eq!(repo_state(&root), None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn conflicts_from_a_terminal_and_what_is_left() {
+        if !is_available() {
+            return;
+        }
+        let root = test_repo("conflict-info");
+        let write = |rel: &str, text: &[u8]| std::fs::write(root.join(rel), text).unwrap();
+        let commit_all = |message: &str| {
+            run(&root, &["add", "--all"]).unwrap();
+            commit(&root, message, false).unwrap();
+        };
+        write("code.rs", b"let x = 1;\nlet y = 2;\n");
+        write("words.txt", b"one\n");
+        write("gone.txt", b"base\n");
+        write("kept.txt", b"base\n");
+        write("image.bin", b"\0base");
+        commit_all("base");
+        run(&root, &["switch", "--quiet", "-c", "other"]).unwrap();
+        write("code.rs", b"let x = 1;\nlet y = 20;\n");
+        write("words.txt", b"theirs\n");
+        write("image.bin", b"\0theirs");
+        write("kept.txt", b"theirs\n");
+        std::fs::remove_file(root.join("gone.txt")).unwrap();
+        commit_all("other");
+        run(&root, &["switch", "--quiet", "main"]).unwrap();
+        write("code.rs", b"let x = 10;\nlet y = 2;\n");
+        write("words.txt", b"ours\n");
+        write("image.bin", b"\0ours");
+        write("gone.txt", b"ours\n");
+        std::fs::remove_file(root.join("kept.txt")).unwrap();
+        commit_all("main");
+        // Git's own markers, without the base.
+        assert!(run(&root, &["-c", "merge.conflictStyle=merge", "merge", "--quiet", "other"]).is_err());
+        assert!(!std::fs::read_to_string(root.join("code.rs")).unwrap().contains("|||||||"));
+
+        let read = || {
+            let mut s = status(&root).unwrap();
+            s.conflicts = read_conflicts(&root, &s);
+            s
+        };
+        let s = read();
+        let label = |rel: &str| s.conflicts[rel].label();
+        assert_eq!(s.conflicts["code.rs"], ConflictInfo { kind: ConflictKind::Text, left: 1, simple: 1 });
+        assert_eq!(s.conflicts["words.txt"], ConflictInfo { kind: ConflictKind::Text, left: 1, simple: 0 });
+        assert_eq!((label("gone.txt"), label("kept.txt"), label("image.bin")), ("deleted by them".into(), "deleted by you".into(), "binary".into()));
+        assert_eq!(s.simple_conflicts(), 1);
+
+        // From one to the next, around the end.
+        let next = |s: &RepoStatus, after| s.next_conflict(after).map(|f| f.rel.clone()).unwrap();
+        assert_eq!((next(&s, None), next(&s, Some("code.rs")), next(&s, Some("words.txt"))), ("code.rs".into(), "gone.txt".into(), "code.rs".into()));
+
+        // The base comes from the index.
+        assert_eq!(resolve_simple(&root, &["code.rs".into(), "words.txt".into()]).unwrap(), SimpleResolved { resolved: 1, left: 1, files: vec!["code.rs".into()] });
+        assert_eq!(std::fs::read_to_string(root.join("code.rs")).unwrap(), "let x = 10;\nlet y = 20;\n");
+        // Edited by hand until no marker is left: ready to be marked, and not next anymore.
+        write("words.txt", b"both\n");
+        let s = read();
+        assert_eq!(s.conflicts_ready(), ["words.txt"]);
+        assert_eq!(next(&s, Some("kept.txt")), "gone.txt");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// What Git left at one version without a marker isn't resolved: files
+    /// it was told not to merge and submodules. Nor is another encoding's.
+    #[test]
+    fn unmerged_files_are_not_taken_for_resolved() {
+        if !is_available() {
+            return;
+        }
+        let root = test_repo("unmerged");
+        let write = |rel: &str, text: &[u8]| std::fs::write(root.join(rel), text).unwrap();
+        let commit_all = |message: &str| {
+            run(&root, &["add", "--all"]).unwrap();
+            commit(&root, message, false).unwrap();
+        };
+        // A submodule needs only its own repository and an entry in the index.
+        let sub = root.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        run(&sub, &["init", "--quiet"]).unwrap();
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let sub_commit = |message: &str, parent: &str| {
+            run(&sub, &["checkout", "--quiet", "--detach", parent]).ok();
+            run(&sub, &[&identity[..], &["commit", "--quiet", "--allow-empty", "-m", message]].concat()).unwrap();
+            run(&sub, &["rev-parse", "HEAD"]).unwrap().trim().to_string()
+        };
+        let first = sub_commit("1", "HEAD");
+        write(".gitattributes", b"*.lock -merge\n");
+        write("a.lock", b"base\n");
+        write("b.lock", b"base\n");
+        write("latin.txt", b"caf\xe9 one\ntwo\n");
+        commit_all("base");
+        run(&root, &["switch", "--quiet", "-c", "other"]).unwrap();
+        let theirs = sub_commit("theirs", &first);
+        write("a.lock", b"theirs\n");
+        write("b.lock", b"theirs\n");
+        write("latin.txt", b"caf\xe9 one\ntwo 2\n");
+        commit_all("other");
+        run(&root, &["switch", "--quiet", "main"]).unwrap();
+        let ours = sub_commit("ours", &first);
+        write("a.lock", b"ours\n");
+        write("b.lock", b"ours\n");
+        write("latin.txt", b"caf\xe9 1\ntwo\n");
+        commit_all("main");
+        assert!(run(&root, &["-c", "merge.conflictStyle=diff3", "merge", "--quiet", "other"]).is_err());
+
+        let read = || {
+            let mut s = status(&root).unwrap();
+            s.conflicts = read_conflicts(&root, &s);
+            s
+        };
+        let s = read();
+        for rel in ["a.lock", "b.lock", "sub"] {
+            assert_eq!(s.conflicts[rel].label(), "not merged", "{rel}");
+        }
+        assert!(s.conflicts_ready().is_empty());
+        // Its one conflict would combine, but Kuana doesn't write that encoding here.
+        assert_eq!(s.conflicts["latin.txt"], ConflictInfo { kind: ConflictKind::Text, left: 1, simple: 0 });
+        assert_eq!(resolve_simple(&root, &["latin.txt".into()]).unwrap(), SimpleResolved { resolved: 0, left: 1, files: vec![] });
+
+        // Merged by hand, or a version chosen.
+        write("b.lock", b"both\n");
+        assert_eq!(read().conflicts_ready(), ["b.lock"]);
+        accept_side(&root, &["a.lock".into(), "sub".into()], Side::Theirs).unwrap();
+        assert_eq!(std::fs::read(root.join("a.lock")).unwrap(), b"theirs\n");
+        assert_eq!(run(&sub, &["rev-parse", "HEAD"]).unwrap().trim(), theirs);
+        assert_ne!(ours, theirs);
+        let staged = run(&root, &["ls-files", "--stage", "sub"]).unwrap();
+        assert!(staged.contains(&format!("{theirs} 0")), "{staged}");
+        // Gone from the folder: still to be decided.
+        std::fs::remove_file(root.join("latin.txt")).unwrap();
+        assert_eq!(read().conflicts["latin.txt"].kind, ConflictKind::Unmerged);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn conflicts_with_the_upstream_are_known_before_pulling() {
+        if !is_available() {
+            return;
+        }
+        let root = test_repo("incoming");
+        let write = |rel: &str, text: &str| std::fs::write(root.join(rel), text).unwrap();
+        let commit_all = |message: &str| {
+            run(&root, &["add", "--all"]).unwrap();
+            commit(&root, message, false).unwrap();
+        };
+        assert!(incoming_conflicts(&root).is_empty());
+        for rel in ["clash.txt", "combines.txt", "committed.txt", "gone.txt", "mine.txt"] {
+            write(rel, "one two\n");
+        }
+        commit_all("base");
+        run(&root, &["branch", "upstream"]).unwrap();
+        run(&root, &["branch", "--set-upstream-to=upstream"]).unwrap();
+        run(&root, &["switch", "--quiet", "upstream"]).unwrap();
+        write("clash.txt", "their two\n");
+        write("combines.txt", "their two\n");
+        write("committed.txt", "their two\n");
+        write("gone.txt", "their two\n");
+        commit_all("theirs");
+        run(&root, &["switch", "--quiet", "main"]).unwrap();
+        assert!(incoming_conflicts(&root).is_empty());
+        write("committed.txt", "my two\n");
+        commit_all("mine");
+        // Not committed: the same word, another word, a file only changed here, one deleted.
+        write("clash.txt", "my two\n");
+        write("combines.txt", "one three\n");
+        write("mine.txt", "my two\n");
+        std::fs::remove_file(root.join("gone.txt")).unwrap();
+        assert_eq!(incoming_conflicts(&root), ["clash.txt", "committed.txt", "gone.txt"]);
+        // Nothing was merged or written.
+        assert_eq!(std::fs::read_to_string(root.join("clash.txt")).unwrap(), "my two\n");
         assert_eq!(repo_state(&root), None);
         std::fs::remove_dir_all(&root).ok();
     }

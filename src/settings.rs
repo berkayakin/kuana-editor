@@ -1600,7 +1600,8 @@ pub const SETTINGS_TEMPLATE: &str = r##"// Kuana settings. Changes apply when yo
   // "pull_strategy": "rebase",
 
   // When a merge, rebase or pull stops on conflicts, combine the simple ones
-  // right away: those where the two sides changed different words.
+  // right away: those where the two sides changed different words, made the
+  // same change, or added different imports or dependencies.
   // "auto_resolve_conflicts": true,
 
   // Fetch from the remotes every few minutes while the window is in use, so

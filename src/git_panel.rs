@@ -139,6 +139,10 @@ impl GitOp {
 #[derive(Clone)]
 pub enum GitPanelEvent {
     Run(GitOp),
+    /// Go through the conflicted files in the Merge view.
+    Resolve,
+    /// Have the AI model resolve every conflict, or stop it.
+    ResolveWithAi,
     /// Stash the changes (the workspace asks for a message).
     Stash,
     OpenDiff { file: FileStatus, staged: bool },
@@ -178,6 +182,12 @@ pub struct GitPanel {
     /// The stash (its commit) a pull or Pop kept because putting the changes
     /// back conflicted: once they're resolved, the banner offers to drop it.
     kept_stash: Option<String>,
+    /// Files that would conflict if the branch were updated now, and those
+    /// the user hid the notice about.
+    incoming: Arc<Vec<String>>,
+    incoming_hidden: Arc<Vec<String>>,
+    /// Resolve with AI works on the conflicts.
+    resolving: bool,
 }
 
 impl EventEmitter<GitPanelEvent> for GitPanel {}
@@ -185,8 +195,10 @@ impl EventEmitter<GitPanelEvent> for GitPanel {}
 /// The groups of changed files the panel lists.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
+    /// Merge conflicts, before everything else: nothing goes on without them.
+    Conflicts,
     Staged,
-    /// Tracked files with unstaged changes, and conflicts.
+    /// Tracked files with unstaged changes.
     Changes,
     Unversioned,
 }
@@ -228,6 +240,36 @@ impl GitPanel {
             include: HashSet::new(),
             scroll: UniformListScrollHandle::new(),
             kept_stash: None,
+            incoming: Arc::default(),
+            incoming_hidden: Arc::default(),
+            resolving: false,
+        }
+    }
+
+    pub fn set_incoming(&mut self, files: Arc<Vec<String>>, cx: &mut Context<Self>) {
+        // Settled: the next warning is another one, even for the same files.
+        if files.is_empty() {
+            self.incoming_hidden = Arc::default();
+        }
+        self.incoming = files;
+        cx.notify();
+    }
+
+    /// Whether updating would conflict, and the warning isn't hidden.
+    pub fn warns_of_incoming(&self) -> bool {
+        !self.incoming.is_empty() && self.incoming != self.incoming_hidden
+    }
+
+    /// Hides the warning until it's about other files, or a new one.
+    pub fn hide_incoming(&mut self, cx: &mut Context<Self>) {
+        self.incoming_hidden = self.incoming.clone();
+        cx.notify();
+    }
+
+    pub fn set_resolving(&mut self, resolving: bool, cx: &mut Context<Self>) {
+        if self.resolving != resolving {
+            self.resolving = resolving;
+            cx.notify();
         }
     }
 
@@ -239,6 +281,7 @@ impl GitPanel {
     pub fn set_repo(&mut self, repo: Option<PathBuf>, project: Option<PathBuf>, cx: &mut Context<Self>) {
         if repo != self.repo {
             self.kept_stash = None;
+            self.incoming_hidden = Arc::default();
         }
         self.repo = repo;
         self.project = project;
@@ -260,6 +303,10 @@ impl GitPanel {
                 }
             })
             .detach();
+        }
+        // Conflicts are listed first: scrolled down in a long list, they'd go unseen.
+        if status.conflicted().next().is_some() && self.status.conflicted().next().is_none() {
+            self.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         }
         // Checked files that were committed, staged or deleted are done with.
         self.include.retain(|rel| status.untracked().any(|f| &f.rel == rel));
@@ -451,8 +498,11 @@ impl GitPanel {
         let rel = file.rel.clone();
         let deleted = change == Change::Deleted;
         let conflicted = change == Change::Conflicted;
+        // What's left to do in a conflicted file, where others have a letter.
+        let conflict = self.status.conflicts.get(&file.rel).filter(|_| conflicted).copied();
 
         let row_id = match section {
+            Section::Conflicts => "conflicted",
             Section::Staged => "staged",
             Section::Changes => "unstaged",
             Section::Unversioned => "unversioned",
@@ -516,12 +566,13 @@ impl GitPanel {
                 .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(theme.text_dim).child(dir))
                 .child(
                     div()
-                        .w(px(14.))
                         .flex_shrink_0()
                         .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color)
-                        .child(change.letter()),
+                        .map(|el| match conflict {
+                            Some(info) if info.ready() => el.pr_1().text_color(theme.success).child(info.label()),
+                            Some(info) => el.pr_1().text_color(color).child(info.label()),
+                            None => el.w(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(change.letter()),
+                        }),
                 )
                 // Row actions float over the row's right end on hover, so they
                 // never take width from the file name.
@@ -592,6 +643,7 @@ impl GitPanel {
             actions.push(("stash", Icon::Archive, "Stash Changes…", GitPanelEvent::Stash));
         }
         let (title, lead) = match section {
+            Section::Conflicts => ("Merge Conflicts", None),
             Section::Staged => {
                 actions.push(("unstage-all", Icon::Minus, "Unstage All", GitPanelEvent::Run(GitOp::Unstage(rels))));
                 ("Staged", None)
@@ -700,60 +752,101 @@ impl GitPanel {
         self.kept_stash.clone().filter(|sha| self.stashes.iter().any(|s| &s.sha == sha))
     }
 
-    /// A box above the changes: an icon, a title with a detail, a hint and buttons.
-    fn banner(&self, title: &'static str, detail: String, hint: Option<&'static str>, buttons: Vec<AnyElement>, cx: &App) -> Div {
+    /// A box above the changes, in `color`: an icon, a title with a detail, a
+    /// hint and buttons.
+    fn banner(&self, color: Hsla, title: &'static str, detail: String, hint: Option<SharedString>, buttons: Vec<AnyElement>, cx: &App) -> Div {
         let theme = Theme::get(cx);
         div()
             .flex()
             .flex_col()
+            .flex_shrink_0()
             .gap_2()
             .m_2()
             .p_2()
             .rounded(px(7.))
-            .bg(Hsla::from(theme.git_conflict).alpha(0.1))
+            .bg(color.alpha(0.1))
             .border_1()
-            .border_color(Hsla::from(theme.git_conflict).alpha(0.35))
+            .border_color(color.alpha(0.35))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .child(icon_el(Icon::GitBranch, px(14.), theme.git_conflict.into()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(title))
-                    .when(!detail.is_empty(), |el| el.child(div().text_color(theme.text_muted).child(format!("· {detail}")))),
+                    .overflow_hidden()
+                    .child(icon_el(Icon::GitBranch, px(14.), color))
+                    .child(div().flex_shrink_0().font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(title))
+                    .when(!detail.is_empty(), |el| el.child(div().min_w_0().truncate().text_color(theme.text_muted).child(format!("· {detail}")))),
             )
             .when_some(hint, |el, hint| el.child(div().text_size(px(12.)).text_color(theme.text_muted).child(hint)))
             .child(div().flex().flex_wrap().gap_1p5().children(buttons))
     }
 
+    /// "3 files, 7 conflicts"; of the files that still have some.
     fn conflict_count(&self) -> String {
-        match self.status.conflicted().count() {
-            0 => "conflicts resolved".to_string(),
-            1 => "1 conflicted file".to_string(),
-            n => format!("{n} conflicted files"),
+        let (files, ready) = (self.status.conflicted().count(), self.status.conflicts_ready().len());
+        let left: usize = self.status.conflicts.values().map(|c| c.left).sum();
+        let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        match (files, files - ready) {
+            (0, _) => "conflicts resolved".to_string(),
+            (_, 0) => "ready to mark resolved".to_string(),
+            (_, open) if left == 0 => plural(open, "file"),
+            (_, open) => format!("{}, {}", plural(open, "file"), plural(left, "conflict")),
         }
     }
 
-    /// Resolve Simple: combines the conflicts whose sides change different words.
-    fn resolve_simple_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        crate::ui::text_button("resolve-simple", "Resolve Simple", false, cx)
-            .tooltip(|_, cx| tooltip_view("Combine the conflicts where both sides changed different words", cx))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(GitPanelEvent::Run(GitOp::ResolveSimple))))
-            .into_any_element()
+    /// The ways through the conflicts there are, those that would do
+    /// something now: one file after another, the simple ones at once, the
+    /// AI model, marking those done.
+    fn conflict_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let ready = self.status.conflicts_ready();
+        let open = self.status.conflicted().count() - ready.len();
+        let left: usize = self.status.conflicts.values().map(|c| c.left).sum();
+        let simple = self.status.simple_conflicts();
+        let mut buttons = Vec::new();
+        if open > 0 {
+            buttons.push(
+                crate::ui::text_button("resolve", "Resolve…", true, cx)
+                    .tooltip(|_, cx| tooltip_view("Go through the conflicted files: yours, the result and theirs side by side", cx))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GitPanelEvent::Resolve)))
+                    .into_any_element(),
+            );
+        }
+        if simple > 0 {
+            buttons.push(
+                crate::ui::text_button("resolve-simple", format!("Resolve {simple} Simple"), false, cx)
+                    .tooltip(|_, cx| tooltip_view("Combine the conflicts where the two sides don't disagree: different words, the same change, imports both added", cx))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GitPanelEvent::Run(GitOp::ResolveSimple))))
+                    .into_any_element(),
+            );
+        }
+        // Offered once a model is chosen; the Merge view offers it anyway.
+        let has_model = crate::settings::Settings::get(cx).ai.as_ref().is_some_and(|ai| ai.choice().is_ok());
+        if self.resolving || left > simple && has_model {
+            buttons.push(
+                crate::ui::text_button("resolve-ai", if self.resolving { "Resolving… (Stop)" } else { "Resolve with AI" }, false, cx)
+                    .tooltip(|_, cx| tooltip_view("Ask the AI model about every conflict; you check the files before they're marked resolved", cx))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(GitPanelEvent::ResolveWithAi)))
+                    .into_any_element(),
+            );
+        }
+        if !ready.is_empty() {
+            let label = if open == 0 { "Mark All Resolved".to_string() } else { format!("Mark {} Resolved", ready.len()) };
+            buttons.push(
+                crate::ui::text_button("mark-resolved", label, open == 0, cx)
+                    .tooltip(|_, cx| tooltip_view("Tell Git the files without conflicts left are resolved", cx))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(GitPanelEvent::Run(GitOp::Stage(ready.clone())))))
+                    .into_any_element(),
+            );
+        }
+        buttons
     }
 
     /// A stopped merge or rebase: what's left, and Abort / Continue.
     fn render_state_banner(&self, state: RepoState, cx: &mut Context<Self>) -> impl IntoElement {
         let conflicts = self.status.conflicted().count();
         let busy = self.busy.is_running();
-        let mut buttons = vec![crate::ui::text_button("state-abort", "Abort", false, cx)
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(GitPanelEvent::Run(GitOp::Abort(state)));
-            }))
-            .into_any_element()];
-        if conflicts > 0 {
-            buttons.push(self.resolve_simple_button(cx));
-        } else if !busy {
+        let mut buttons = if conflicts > 0 { self.conflict_buttons(cx) } else { Vec::new() };
+        if conflicts == 0 && !busy {
             buttons.push(
                 crate::ui::text_button("state-continue", if state == RepoState::Merging { "Commit Merge" } else { "Continue" }, true, cx)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -769,25 +862,25 @@ impl GitPanel {
                     .into_any_element(),
             );
         }
-        let hint = (conflicts > 0).then_some(
-            "Click a conflicted file to merge it: yours, the result and theirs side by side. Right-click a file to take one version whole.",
+        buttons.push(
+            crate::ui::text_button("state-abort", "Abort", false, cx)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(GitPanelEvent::Run(GitOp::Abort(state)));
+                }))
+                .into_any_element(),
         );
-        self.banner(state.label(), self.conflict_count(), hint, buttons, cx)
+        self.banner(Theme::get(cx).git_conflict.into(), state.label(), self.conflict_count(), None, buttons, cx)
     }
 
     /// Changes put back over new commits (after a pull, or a stash applied)
     /// that conflicted: no operation stopped, so there's nothing to continue,
     /// only the files to resolve and then the stash that kept them to drop.
     fn render_changes_banner(&self, kept: Option<String>, cx: &mut Context<Self>) -> impl IntoElement {
-        let conflicts = self.status.conflicted().count();
-        if conflicts > 0 {
-            let hint = if kept.is_some() {
-                "Putting your changes back stopped on conflicts; they're also kept in a stash. Click a conflicted file to merge it."
-            } else {
-                "Click a conflicted file to merge it. Right-click a file to take one version whole."
-            };
-            let buttons = vec![self.resolve_simple_button(cx)];
-            return self.banner("Your changes conflict", self.conflict_count(), Some(hint), buttons, cx);
+        let color: Hsla = Theme::get(cx).git_conflict.into();
+        if self.status.conflicted().next().is_some() {
+            let hint = kept.is_some().then(|| "Your changes and the new commits touch the same lines. A stash keeps your changes as they were.".into());
+            let buttons = self.conflict_buttons(cx);
+            return self.banner(color, "Your changes conflict", self.conflict_count(), hint, buttons, cx);
         }
         let sha = kept.unwrap_or_default();
         let buttons = vec![
@@ -802,7 +895,30 @@ impl GitPanel {
                 .into_any_element(),
         ];
         let hint = "Your changes are back in place. The stash that kept them while they conflicted isn't needed anymore.";
-        self.banner("Conflicts resolved", String::new(), Some(hint), buttons, cx)
+        self.banner(color, "Conflicts resolved", String::new(), Some(hint.into()), buttons, cx)
+    }
+
+    /// Commits waiting on the upstream would conflict with what's here: the
+    /// sooner they come in, the less there is to resolve.
+    fn render_incoming_banner(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const NAMED: usize = 3;
+        let files = &self.incoming;
+        let names: Vec<&str> = files.iter().take(NAMED).map(|rel| rel.rsplit('/').next().unwrap_or(rel)).collect();
+        let more = if files.len() > NAMED { format!(" and {} more", files.len() - NAMED) } else { String::new() };
+        let upstream = self.status.upstream.as_deref().unwrap_or("the upstream");
+        let hint = format!("{upstream} changes the same lines as you in {}{more}. Updating sooner keeps the conflicts small.", names.join(", "));
+        // A short window needs the room for the changes and the commit box.
+        let hint = (window.viewport_size().height >= px(560.)).then(|| hint.into());
+        let detail = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
+        let buttons = vec![
+            crate::ui::text_button("incoming-update", "Update Project", false, cx)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(GitPanelEvent::Run(GitOp::Pull(None)))))
+                .into_any_element(),
+            crate::ui::text_button("incoming-hide", "Hide", false, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.hide_incoming(cx)))
+                .into_any_element(),
+        ];
+        self.banner(Theme::get(cx).warning.into(), "Updating will conflict", detail, hint, buttons, cx)
     }
 
     fn render_commit_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -936,6 +1052,8 @@ impl Focusable for GitPanel {
 impl Render for GitPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx).clone();
+        // No room for a banner, the changes and the commit box together.
+        let short = window.viewport_size().height < px(440.);
         let root = div().key_context("GitPanel").on_action(cx.listener(Self::on_submit)).flex().flex_col().size_full();
 
         if self.repo.is_none() {
@@ -963,9 +1081,10 @@ impl Render for GitPanel {
                 .into_any_element();
         }
 
-        let file_counts = [self.status.staged().count(), self.status.unstaged().count(), self.status.untracked().count()];
+        let changes = |status: &RepoStatus| status.unstaged().filter(|f| f.staged != Some(Change::Conflicted)).count();
+        let file_counts = [self.status.conflicted().count(), self.status.staged().count(), changes(&self.status), self.status.untracked().count()];
         let stash_count = self.stashes.len();
-        let list = if file_counts == [0; 3] && stash_count == 0 {
+        let list = if file_counts == [0; 4] && stash_count == 0 {
             div()
                 .flex_1()
                 .min_h_0()
@@ -984,20 +1103,21 @@ impl Render for GitPanel {
             // A heading and the rows of each non-empty section (a "No changes"
             // row when only stashes are left); only the rows on screen are built.
             let section = |n: usize| if n == 0 { 0 } else { 1 + n };
-            let no_changes = usize::from(file_counts == [0; 3]);
+            let no_changes = usize::from(file_counts == [0; 4]);
             uniform_list(
                 "git-changes",
                 no_changes + file_counts.into_iter().map(section).sum::<usize>() + section(stash_count),
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                     let theme = Theme::get(cx).clone();
                     let status = this.status.clone();
-                    let sections: [(Section, Vec<&FileStatus>); 3] = [
+                    let sections: [(Section, Vec<&FileStatus>); 4] = [
+                        (Section::Conflicts, status.conflicted().collect()),
                         (Section::Staged, status.staged().collect()),
-                        (Section::Changes, status.unstaged().collect()),
+                        (Section::Changes, status.unstaged().filter(|f| f.staged != Some(Change::Conflicted)).collect()),
                         (Section::Unversioned, status.untracked().collect()),
                     ];
-                    // The first heading offers Stash.
-                    let first = sections.iter().position(|(_, files)| !files.is_empty());
+                    // The first heading offers Stash, which Git refuses while there are conflicts.
+                    let first = sections.iter().position(|(_, files)| !files.is_empty()).filter(|&n| sections[n].0 != Section::Conflicts);
                     range
                         .map(|ix| {
                             if no_changes == 1 && ix == 0 {
@@ -1047,6 +1167,8 @@ impl Render for GitPanel {
                     let kept = self.shown_kept_stash();
                     if self.status.conflicted().next().is_some() || kept.is_some() {
                         el.child(self.render_changes_banner(kept, cx).into_any_element())
+                    } else if !short && self.warns_of_incoming() {
+                        el.child(self.render_incoming_banner(window, cx).into_any_element())
                     } else {
                         el
                     }
@@ -1084,7 +1206,8 @@ impl Render for GitPanel {
                         )
                     }),
             )
-            .child(self.render_commit_box(window, cx))
+            // Git takes no commit while there are conflicts: they get its room.
+            .when(!short || self.status.conflicted().next().is_none(), |el| el.child(self.render_commit_box(window, cx)))
             .into_any_element()
     }
 }

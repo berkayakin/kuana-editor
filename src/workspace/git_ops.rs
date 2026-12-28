@@ -52,6 +52,12 @@ impl Workspace {
                 }
                 self.todo_scope_input_changed(super::todo::TodoScope::ChangedFiles, cx);
             }
+            GitEvent::IncomingRead if shown => {
+                let files = store.read(cx).incoming_conflicts().clone();
+                self.git_panel.update(cx, |p, cx| p.set_incoming(files, cx));
+                cx.notify();
+            }
+            GitEvent::IncomingRead => {}
             GitEvent::Started(label) if shown => self.git_panel.update(cx, |p, cx| p.set_busy(Some(label.clone()), cx)),
             GitEvent::Started(_) => {}
             GitEvent::Finished { op, result } => self.git_finished(op, result, window, cx),
@@ -75,14 +81,17 @@ impl Workspace {
 
     /// Another repository (or none) is shown now.
     pub(super) fn repo_changed(&mut self, cx: &mut Context<Self>) {
-        let (repo, project) = {
+        let (repo, project, incoming) = {
             let git = self.git.read(cx);
-            (git.repo().cloned(), git.root().cloned())
+            (git.repo().cloned(), git.root().cloned(), git.incoming_conflicts().clone())
         };
+        // The AI's answers were for the other one's files.
+        self.ai_conflicts_ended(cx);
         self.git_log.update(cx, |l, cx| l.set_repo(repo.clone(), cx));
         self.git_panel.update(cx, |p, cx| {
             p.set_repo(repo, project, cx);
             p.set_status(Arc::new(RepoStatus::default()), cx);
+            p.set_incoming(incoming, cx);
         });
         self.load_diff_bases(self.editors.clone(), cx);
         self.find_pull_source(cx);
@@ -95,6 +104,11 @@ impl Workspace {
     pub(super) fn show_merge(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(repo) = self.repo(cx) else { return };
         let Some(rel) = path.strip_prefix(&repo).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { return };
+        if self.git_status(cx).conflicts.get(&rel).is_some_and(|c| c.kind == git::ConflictKind::Unmerged) {
+            self.merge_reading = None;
+            self.choose_version(rel, git::ConflictKind::Unmerged, window, cx);
+            return;
+        }
         let read_rel = rel.clone();
         // A newer request replaces one still reading, or the slower read would win.
         self.merge_reading = Some(cx.spawn_in(window, async move |this, cx| {
@@ -124,9 +138,19 @@ impl Workspace {
             return;
         }
         let binary = [&base, &ours, &theirs].into_iter().flatten().any(|b| crate::encoding::looks_binary(&b[..b.len().min(8000)]));
-        if binary {
-            let detail = "Right-click it in the Commit panel for Accept Yours or Accept Theirs.".to_string();
-            self.toast(ToastKind::Info, format!("{rel} is a binary file"), Some(detail), cx);
+        // Nothing to merge: one version or the other.
+        let deleted = match (&ours, &theirs) {
+            (None, _) => Some(git::Side::Ours),
+            (_, None) => Some(git::Side::Theirs),
+            _ => None,
+        };
+        if binary || deleted.is_some() {
+            let kind = match deleted {
+                Some(side) if side == yours => git::ConflictKind::DeletedByYou,
+                Some(_) => git::ConflictKind::DeletedByThem,
+                None => git::ConflictKind::Binary,
+            };
+            self.choose_version(rel, kind, window, cx);
             return;
         }
         let text = |b: Option<Vec<u8>>| b.map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -142,8 +166,8 @@ impl Workspace {
         match self.tab_for(&path, cx) {
             // Still in a tab, though the file went.
             Some(file) => self.merge_in_tab(file, path, rel, base, ours, theirs, yours, window, cx),
-            // Gone from the working tree (deleted on one side): only a whole side resolves it.
-            None => self.toast(ToastKind::Info, format!("{rel} was deleted on one side"), Some("Right-click it in the Commit panel for Accept Yours or Accept Theirs.".into()), cx),
+            // Gone from the working tree: only a whole side resolves it.
+            None => self.choose_version(rel, git::ConflictKind::Binary, window, cx),
         }
     }
 
@@ -168,8 +192,8 @@ impl Workspace {
             .map(|c| (c.ours_label.clone(), c.theirs_label.clone()))
             .unwrap_or_default();
         let (ours, theirs) = (
-            crate::merge_view::Version { text: ours, label: labels.0 },
-            crate::merge_view::Version { text: theirs, label: labels.1 },
+            crate::merge_view::Version { text: ours, label: labels.0, kept: crate::conflict::Resolution::Current },
+            crate::merge_view::Version { text: theirs, label: labels.1, kept: crate::conflict::Resolution::Incoming },
         );
         let (mine, other) = match yours {
             git::Side::Ours => (ours, theirs),
@@ -186,12 +210,27 @@ impl Workspace {
         if self.merge_opening.as_ref().is_some_and(|(_, opening)| *opening == path) {
             return;
         }
-        self.close_merge_window(cx);
-        self.close_modal(window, cx);
         let title = format!("Merge {rel}");
         let result = file.clone();
+        let place = self.conflict_place(&rel, cx);
+        // Another file's window is open: it goes on with this one.
+        if let Some((handle, _, _)) = &self.merge_window {
+            let handle = *handle;
+            let (base, result) = (base.clone(), result.clone());
+            let (mine, other) = (mine.clone(), other.clone());
+            let view = tool_window::replace(&handle, title.clone(), cx, move |window, cx| {
+                cx.new(|cx| crate::merge_view::MergeView::new(&result, base, mine, other, place, window, cx))
+            });
+            if let Some(view) = view {
+                let subscription = self.on_merge_events(&view, path.clone(), rel, file, window, cx);
+                self.merge_window = Some((handle, path, subscription));
+                return;
+            }
+        }
+        self.close_merge_window(cx);
+        self.close_modal(window, cx);
         let opening = tool_window::open(tool_window::Kind::Merge, title, window, cx, move |window, cx| {
-            cx.new(|cx| crate::merge_view::MergeView::new(&result, base, mine, other, window, cx))
+            cx.new(|cx| crate::merge_view::MergeView::new(&result, base, mine, other, place, window, cx))
         });
         self.tool_windows_asked += 1;
         let asked = self.tool_windows_asked;
@@ -235,7 +274,28 @@ impl Workspace {
         }
         self.merge_opening = None;
         let Some(view) = tool_window::view(&handle, cx) else { return false };
-        let subscription = cx.subscribe_in(&view, window, move |ws, _, event: &crate::merge_view::MergeViewEvent, window, cx| match event {
+        let subscription = self.on_merge_events(&view, path.clone(), rel, file, window, cx);
+        self.merge_window = Some((handle, path, subscription));
+        true
+    }
+
+    /// What the Merge view of `file` (at `rel` in the repository) asks for.
+    fn on_merge_events(
+        &mut self,
+        view: &Entity<crate::merge_view::MergeView>,
+        path: PathBuf,
+        rel: String,
+        file: Entity<Editor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(view, window, move |ws, _, event: &crate::merge_view::MergeViewEvent, window, cx| match event {
+            crate::merge_view::MergeViewEvent::OtherFile { forward } => {
+                if let Some(next) = ws.conflict_beside(&rel, *forward, cx) {
+                    // What was merged so far stays in the file's tab.
+                    ws.show_merge(next, window, cx);
+                }
+            }
             crate::merge_view::MergeViewEvent::Close => {
                 ws.close_merge_window(cx);
                 window.activate_window();
@@ -249,13 +309,25 @@ impl Workspace {
                 // Saved first: marking it resolved reads the file (and asks if markers remain).
                 let saving = file.update(cx, |e, cx| e.save_in_background(cx));
                 let rel = rel.clone();
+                // Done with this one: on to the next. With conflicts left in it,
+                // it's asked about first (`run_git`), so that window goes.
+                let done = file.update(cx, |e, cx| e.conflicts(cx)).is_empty();
+                let path = path.clone();
                 cx.spawn_in(window, async move |this, cx| {
                     let saved = saving.await;
                     this.update_in(cx, |ws, window, cx| match saved {
                         Ok(()) => {
-                            ws.close_merge_window(cx);
-                            window.activate_window();
+                            // Another file's merge was opened meanwhile: it stays.
+                            let current = ws.merge_window.as_ref().is_some_and(|(_, merging, _)| *merging == path);
+                            let next = ws.conflict_after(&rel, cx).filter(|_| done);
+                            if current && next.is_none() {
+                                ws.close_merge_window(cx);
+                                window.activate_window();
+                            }
                             ws.run_git(GitOp::Stage(vec![rel]), window, cx);
+                            if let Some(next) = next.filter(|_| current) {
+                                ws.show_merge(next, window, cx);
+                            }
                         }
                         Err(err) => {
                             let _ = window.prompt(PromptLevel::Critical, "Couldn't save file", Some(&err.to_string()), &["OK"], cx);
@@ -265,9 +337,7 @@ impl Workspace {
                 })
                 .detach();
             }
-        });
-        self.merge_window = Some((handle, path, subscription));
-        true
+        })
     }
 
     /// Asks the user what Git or SSH asks (`askpass`): a password or
@@ -456,6 +526,16 @@ impl Workspace {
         self.load_diff_bases(stale, cx);
         if shown {
             let new = self.git_status(cx);
+            // Conflicts from elsewhere (a pull in a terminal): an operation
+            // run here says so itself when it ends.
+            let count = new.conflicted().count();
+            if count == 0 {
+                self.conflicts_told = false;
+            } else if changed.new_conflicts && !store.read(cx).busy().is_running() && !self.conflicts_told {
+                self.conflicts_told = true;
+                let files = if count == 1 { "1 file has".to_string() } else { format!("{count} files have") };
+                self.toast_with_button(ToastKind::Info, format!("{files} merge conflicts"), None, Some(ToastButton::ResolveConflicts), cx);
+            }
             for diff in self.diff_views(cx) {
                 diff.update(cx, |v, cx| v.status_changed(&new, cx));
             }
@@ -509,7 +589,7 @@ impl Workspace {
             };
             let rel = rel.to_string_lossy().replace('\\', "/");
             // Compared as the editor holds the file: decoded like it, LF line ends.
-            wanted.push((diff.downgrade(), rel, encoding));
+            wanted.push((diff.downgrade(), doc.downgrade(), rel, encoding));
         }
         if wanted.is_empty() {
             return;
@@ -517,12 +597,32 @@ impl Workspace {
         let Some(store) = store else { return };
         let user = store.read(cx).user().cloned();
         let head = store.read(cx).status().head_oid.clone();
+        let conflicted: HashSet<String> = store.read(cx).status().conflicted().map(|f| f.rel.clone()).collect();
         cx.spawn(async move |_, cx| {
-            let specs: Vec<String> = wanted.iter().flat_map(|(_, rel, _)| [format!("HEAD:{rel}"), format!(":{rel}")]).collect();
+            let specs: Vec<String> = wanted.iter().flat_map(|(_, _, rel, _)| [format!("HEAD:{rel}"), format!(":{rel}")]).collect();
+            // A conflicted file's versions too, which tell more about its
+            // conflicts than its markers do (`conflict::parse_with`).
+            let rels: Vec<String> = wanted.iter().map(|(_, _, rel, _)| rel.clone()).filter(|rel| conflicted.contains(rel)).collect();
             let repo2 = repo.clone();
-            let blobs = cx.background_executor().spawn(async move { git::read_blobs(&repo2, &specs) }).await.unwrap_or_default();
+            let (blobs, mut sides) = cx
+                .background_executor()
+                .spawn(async move {
+                    let sides: HashMap<String, Option<crate::conflict::Sides>> = match rels.as_slice() {
+                        [] => HashMap::new(),
+                        _ => rels.iter().cloned().zip(git::conflict_sides(&repo2, &rels)).collect(),
+                    };
+                    (git::read_blobs(&repo2, &specs).unwrap_or_default(), sides)
+                })
+                .await;
             let mut blobs = blobs.into_iter();
-            for (diff, rel, encoding) in wanted {
+            for (diff, doc, rel, encoding) in wanted {
+                let sides = sides.remove(&rel).flatten();
+                doc.update(cx, |d, cx| {
+                    if d.set_conflict_sides(sides.map(crate::conflict::Sides::to_lf)) {
+                        cx.notify();
+                    }
+                })
+                .ok();
                 let text = |bytes: Option<Option<Vec<u8>>>| bytes.flatten().map(|b| git::BlobText::new(&b, Some(encoding)).text);
                 let (base, index) = (text(blobs.next()), text(blobs.next()));
                 let git_file = GitFile { root: repo.clone(), rel, user_name: user.clone(), head: head.clone() };
@@ -729,9 +829,7 @@ impl Workspace {
         match result.clone() {
             Ok(Outcome::Done(message)) => {
                 if let Some(message) = message {
-                    // A merge or rebase that stopped on conflicts isn't done yet.
-                    let kind = if message.contains("conflicts") { ToastKind::Info } else { ToastKind::Success };
-                    self.toast(kind, message, None, cx);
+                    self.toast(ToastKind::Success, message, None, cx);
                 }
                 if matches!(op, GitOp::Commit { .. }) {
                     self.git_panel.update(cx, |p, cx| p.committed(cx));
@@ -748,6 +846,12 @@ impl Workspace {
                     self.toast(ToastKind::Success, message, None, cx);
                 }
                 self.show_push(window, cx);
+            }
+            Ok(Outcome::Conflicts { message, stash }) => {
+                if stash.is_some() {
+                    self.git_panel.update(cx, |p, cx| p.set_kept_stash(stash, cx));
+                }
+                self.conflicts_found(message, cx);
             }
             Ok(Outcome::KeptStash { message, sha }) => {
                 self.toast(ToastKind::Info, message, None, cx);
@@ -1184,7 +1288,7 @@ impl Workspace {
     }
 
     /// Closes the Merge window, or keeps one on its way from staying open.
-    fn close_merge_window(&mut self, cx: &mut App) {
+    pub(super) fn close_merge_window(&mut self, cx: &mut App) {
         self.merge_opening = None;
         if let Some((handle, _, _)) = self.merge_window.take() {
             tool_window::close(handle, cx);

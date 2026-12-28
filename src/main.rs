@@ -120,7 +120,7 @@ use crate::{
     workspace::{
         CheckForUpdates, CloseTab, CloseWindow, DecreaseFontSize, FileStructure, Find, IncreaseFontSize, OpenSettings, OpenExtensions, ProjectTrust,
         ResetFontSize, Rerun, RunConfiguration, RunSelected, DebugSelected, SplitDown, SplitRight, StopRun, ShowFileHistory, ToggleGitLog, ToggleTerminal, FindAction, FindInFiles, GitBranches, GitStash, ManageRemotes, GitClone, GitFetch,
-        GitInit, GitPull, GitPush, GitSync, GitUndoCommit, GoToFile, GoToLine, MinimizeWindow, ZoomWindow, NewFile, NewWindow, NextTab, OpenFile,
+        GitInit, GitPull, GitPush, GitSync, GitUndoCommit, ResolveConflicts, GoToFile, GoToLine, MinimizeWindow, ZoomWindow, NewFile, NewWindow, NextTab, OpenFile,
         OpenFolder, OpenFolderInThisWindow, AddFolderToProject, ConnectToHost, ConnectToWsl, AttachToContainer, OpenInDevContainer, OpenRemote, PrevTab, Quit, RecentFiles, RecentProjects,
         Replace, ReplaceInFiles, Save, SaveAs, SearchEverywhere, SelectTheme, ShowCommit,
         ToggleProblems, ToggleResults, ToggleSidebar, ToggleSecondSidebar, ToggleZenMode, ImportSettings, WelcomeSetup, GoToSymbol, InstallShellCommand,
@@ -314,6 +314,7 @@ fn menus_for(mac: bool) -> Vec<Menu> {
                 MenuItem::action("Sync", GitSync),
                 MenuItem::action("Fetch", GitFetch),
                 MenuItem::action("Undo Last Commit", GitUndoCommit),
+                MenuItem::action("Resolve Conflicts…", ResolveConflicts),
                 MenuItem::separator(),
                 MenuItem::action("Branches…", GitBranches),
                 MenuItem::action("Stash Changes…", GitStash),

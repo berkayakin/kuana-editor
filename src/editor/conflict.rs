@@ -7,25 +7,26 @@ use std::sync::Arc;
 use gpui::{App, Context, Window};
 
 use super::{AcceptBoth, AcceptCombination, AcceptCurrent, AcceptIncoming, EditKind, Editor, EditorLspEvent};
-use crate::conflict::{self, Conflict, Resolution};
+use crate::conflict::{Conflict, Resolution};
 
 impl Editor {
     /// The file's conflicts (cached per version; the Merge view and the
     /// workspace read them here too, so the text is parsed once).
     pub(crate) fn conflicts(&mut self, cx: &App) -> Arc<Vec<Conflict>> {
-        let rope = self.doc.read(cx).rope().clone();
-        self.conflicts.now(self.doc.read(cx).version(), move || conflict::parse(&rope.to_string()))
+        let doc = self.doc.read(cx);
+        self.conflicts.now(doc.conflicts_key(), doc.find_conflicts())
     }
 
     /// The conflicts to draw: the last ones found (see `Derived`).
     pub(super) fn shown_conflicts(&mut self, cx: &mut Context<Self>) -> Arc<Vec<Conflict>> {
-        let rope = self.doc.read(cx).rope().clone();
-        self.conflicts.schedule(self.doc.read(cx).version(), move || conflict::parse(&rope.to_string()), |e| &mut e.conflicts, cx);
+        let doc = self.doc.read(cx);
+        let (key, find) = (doc.conflicts_key(), doc.find_conflicts());
+        self.conflicts.schedule(key, find, |e| &mut e.conflicts, cx);
         self.conflicts.last()
     }
 
     /// Replaces the conflict starting at `start` with the side(s) kept.
-    pub(super) fn resolve_conflict(&mut self, start: usize, resolution: Resolution, cx: &mut Context<Self>) {
+    pub(crate) fn resolve_conflict(&mut self, start: usize, resolution: Resolution, cx: &mut Context<Self>) {
         let Some(c) = self.conflicts(cx).iter().find(|c| c.start == start).cloned() else {
             return;
         };
@@ -36,7 +37,11 @@ impl Editor {
                 cx.emit(EditorLspEvent::Message("Both sides change the same words here: pick one, or edit it".into()));
                 return;
             }
-            _ => resolution.kept(&c).into_iter().map(|rows| self.doc.read(cx).slice(line(rows.start)..line(rows.end))).collect(),
+            _ => {
+                let kept = resolution.kept(&c).into_iter().map(|rows| self.doc.read(cx).slice(line(rows.start)..line(rows.end)));
+                // Lines both sides added alike around theirs belong to each.
+                kept.collect::<Vec<String>>().join(if resolution == Resolution::Both { &c.between } else { "" })
+            }
         };
         let end = line(c.end + 1);
         // At the end of a file without a final newline, keep it that way.

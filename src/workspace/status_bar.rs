@@ -70,6 +70,26 @@ impl Workspace {
         )
     }
 
+    /// Files with merge conflicts, seen from any view; a click starts on them.
+    fn render_conflict_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let status = self.git_status(cx);
+        let label = match status.conflicted().count() {
+            0 => return None,
+            1 => "1 conflicted file".to_string(),
+            n => format!("{n} conflicted files"),
+        };
+        Some(
+            status_button("merge-conflicts", theme)
+                .gap_1()
+                .text_color(theme.git_conflict)
+                .tooltip(|window, cx| status_tooltip("Resolve Conflicts…", &ResolveConflicts, window, cx))
+                .on_click(cx.listener(|ws, _, window, cx| ws.resolve_conflicts(&ResolveConflicts, window, cx)))
+                .child(icon_el(Icon::GitBranch, px(13.), theme.git_conflict.into()))
+                .child(label)
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn render_statusbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = crate::ui::chrome_theme(Theme::get(cx));
         let fit = StatusFit::for_width(f32::from(self.viewport.width));
@@ -264,6 +284,7 @@ impl Workspace {
                     .child(counter(Icon::CircleX, errors, theme.error.into()))
                     .child(counter(Icon::TriangleAlert, warnings, theme.warning.into())),
             )
+            .children(self.render_conflict_status(&theme, cx))
             .when_some(self.git.read(cx).busy().label().cloned(), |el, busy| {
                 el.child(
                     div()

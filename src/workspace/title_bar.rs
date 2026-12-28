@@ -435,6 +435,11 @@ impl Workspace {
             (_, 0) => ("Push…", &GitPush),
             _ => ("Sync: Update Project, then Push…", &GitSync),
         };
+        let tip = match self.git.read(cx).incoming_conflicts().len() {
+            0 => tip,
+            1 => format!("{tip}; 1 file will conflict"),
+            n => format!("{tip}; {n} files will conflict"),
+        };
         let tip = match binding_label(action, window) {
             Some(keys) => format!("{tip}. {label} ({keys})"),
             None => format!("{tip}. {label}"),
