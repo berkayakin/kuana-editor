@@ -21,9 +21,13 @@ fn git(dir: &Path, args: &[&str]) {
 fn repo_workspace(cx: &mut TestAppContext, project: &TempProject) -> Ws {
     harness::init(cx);
     crate::git_store::NO_GIT.with(|off| off.set(false));
-    for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@example.com"], &["config", "user.name", "T"], &["add", "."], &["commit", "-qm", "first"]] {
-        git(&project.dir, args);
+    git(&project.dir, &["init", "-q", "-b", "main"]);
+    // Windows runners' core.autocrlf=true would check files out with CRLF.
+    for (key, value) in [("user.email", "t@example.com"), ("user.name", "T"), ("core.autocrlf", "false")] {
+        git(&project.dir, &["config", key, value]);
     }
+    git(&project.dir, &["add", "."]);
+    git(&project.dir, &["commit", "-qm", "first"]);
     let ws = harness::workspace(cx);
     ws.open_project(cx, &project.dir);
     assert!(ws.read(cx, |ws, cx| ws.has_repo(cx)));
