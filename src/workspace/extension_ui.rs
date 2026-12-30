@@ -26,6 +26,7 @@ use futures::{
 
 use super::*;
 use crate::{
+    extension_map::{ExtensionMap, Map, MapEvent},
     extension_panel::ExtensionPanelsEvent,
     extension_view::{ExtensionView, ExtensionViewEvent},
     extensions::{
@@ -208,6 +209,8 @@ pub fn handle_extension_request(request: Request, cx: &mut App) {
         | Request::AppendPanel { window, .. }
         | Request::ProcessEvent { window, .. }
         | Request::Timer { window, .. }
+        | Request::ShowCard { window, .. }
+        | Request::ShowMap { window, .. }
         | Request::ShowResults { window, .. }
         | Request::OpenFile { window, .. }
         | Request::Notify { window, .. }
@@ -348,6 +351,11 @@ impl Workspace {
                 }
                 cx.notify();
             }
+            Request::ShowCard { extension, session, card, answer, .. } => {
+                let from = contribution(&extension).map_or_else(|| extension.clone(), |c| c.name.clone());
+                answer.send(self.show_agent_card(extension, from.into(), &session, card, cx)).ok();
+            }
+            Request::ShowMap { extension, map, open, .. } => self.show_extension_map(extension, map, open, window, cx),
             Request::Status { extension, item, status, .. } => {
                 let at = self.ext_runtime.status.iter().position(|s| s.extension.extension == extension && s.item == item);
                 let Some(c) = contribution(&extension) else { return };
@@ -423,6 +431,67 @@ impl Workspace {
             let event = Event { name, path: path.map(Path::to_path_buf), language: language.map(str::to_string), data: None, ended: None };
             self.deliver_extension_event(Delivery { extension: c, event, needs, done: None }, cx);
         }
+    }
+
+    /// Shows an extension's map in the tab that has it, or a new one if `open`.
+    fn show_extension_map(&mut self, extension: String, map: Map, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs: Vec<_> = self.items(cx).into_iter().filter_map(|t| t.map().cloned()).filter(|t| t.read(cx).is(&extension, &map.id)).collect();
+        // Splits show the same map.
+        for tab in &tabs {
+            tab.update(cx, |t, cx| t.set(map.clone(), cx));
+        }
+        if !open {
+            return;
+        }
+        match tabs.into_iter().next() {
+            Some(tab) => self.activate_item(&PaneItem::Map(tab), window, cx),
+            None => {
+                let tab = cx.new(|cx| ExtensionMap::new(extension, map, cx));
+                self.add_tab(PaneItem::Map(tab), window, cx);
+            }
+        }
+    }
+
+    /// A new map tab: a click on it runs its extension's command.
+    pub(super) fn add_extension_map(&mut self, map: &Entity<ExtensionMap>, window: &mut Window, cx: &mut Context<Self>) {
+        let subscription = cx.subscribe_in(map, window, |ws, map, MapEvent::Run { command, target }: &MapEvent, _, cx| {
+            if let Some(c) = contribution(map.read(cx).extension()) {
+                ws.run_extension_command(c, command.clone(), Some(target.clone()), cx);
+            }
+        });
+        // Dropped with the tab (see `remove_item`).
+        self.tab_subscriptions.insert(map.entity_id(), vec![subscription]);
+    }
+
+    /// The extensions that hear the agent event `name`: they list it and
+    /// declare `agent-sessions`.
+    fn agent_listeners(name: &str) -> impl Iterator<Item = Arc<Contributions>> {
+        crate::extensions::contributions()
+            .into_iter()
+            .filter(move |c| c.code.is_some() && c.api >= Api::V2 && c.hears(name) && c.permissions.contains(&Permission::AgentSessions))
+    }
+
+    pub(super) fn extensions_hear_agents(name: &str) -> bool {
+        Self::agent_listeners(name).next().is_some()
+    }
+
+    /// Tells extensions' code what an agent did (`tell_extensions_of_agent`);
+    /// the user is asked for `agent-sessions` before the first one.
+    pub(super) fn agent_extension_event(&mut self, name: &'static str, path: Option<PathBuf>, data: String, cx: &mut Context<Self>) {
+        let language = path.as_deref().map(|p| Language::from_path(p).name().to_string());
+        for c in Self::agent_listeners(name) {
+            let event = Event { name, path: path.clone(), language: language.clone(), data: Some(data.clone()), ended: None };
+            self.deliver_extension_event(Delivery { extension: c, event, needs: Some(Permission::AgentSessions), done: None }, cx);
+        }
+    }
+
+    /// Tells an extension what the user did with its card; false when it's no
+    /// longer installed.
+    pub(super) fn extension_card_event(&mut self, extension: &str, name: &'static str, data: String, cx: &mut Context<Self>) -> bool {
+        let Some(extension) = contribution(extension).filter(|c| c.code.is_some()) else { return false };
+        let event = Event { name, path: None, language: None, data: Some(data), ended: None };
+        self.deliver_extension_event(Delivery { extension, event, needs: Some(Permission::AgentSessions), done: None }, cx);
+        true
     }
 
     /// Queues an event for an extension's code. One task per window hands

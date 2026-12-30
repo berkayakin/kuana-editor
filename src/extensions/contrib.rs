@@ -25,11 +25,11 @@
 //! ```
 //!
 //! With `api = "0.2"` (`kuana-wit/v0.2`), also `events = ["file-saved", …]`
-//! (what the code's `on-event` hears about), the `workspace-write` permission
-//! and `[kuana.status.<id>]` (a status bar item the code fills). For any
-//! version: `key` on a command (a default shortcut), the `file-tree` and
-//! `editor-tab` menu places, and `[kuana.settings.<key>]` (the extension's
-//! settings, with their defaults).
+//! (what the code's `on-event` hears about), the `workspace-write` and
+//! `agent-sessions` permissions and `[kuana.status.<id>]` (a status bar item
+//! the code fills). For any version: `key` on a command (a default
+//! shortcut), the `file-tree` and `editor-tab` menu places, and
+//! `[kuana.settings.<key>]` (the extension's settings, with their defaults).
 //!
 //! The code that answers for views and commands is `kuana.wasm`
 //! (`ui_host`), beside any Zed `extension.wasm`.
@@ -52,8 +52,25 @@ pub enum Api {
 
 /// What `events` may list (0.2). A timer and a save of the extension's own
 /// file are told without being listed.
-pub const EVENTS: &[&str] =
-    &["project-opened", "project-closed", "file-opened", "file-closed", "file-saved", "editor-changed", "settings-changed", "process-output"];
+pub const EVENTS: &[&str] = &[
+    "project-opened",
+    "project-closed",
+    "file-opened",
+    "file-closed",
+    "file-saved",
+    "editor-changed",
+    "settings-changed",
+    "process-output",
+    "agent-started",
+    "agent-edited",
+    "agent-finished",
+];
+
+/// Whether `event` is about an agent session: only for extensions with the
+/// `agent-sessions` permission.
+pub fn about_agents(event: &str) -> bool {
+    event.starts_with("agent-")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Permission {
@@ -61,9 +78,11 @@ pub enum Permission {
     Process,
     WorkspaceFiles,
     WorkspaceWrite,
+    AgentSessions,
 }
 
-const PERMISSIONS: [Permission; 4] = [Permission::Network, Permission::Process, Permission::WorkspaceFiles, Permission::WorkspaceWrite];
+const PERMISSIONS: [Permission; 5] =
+    [Permission::Network, Permission::Process, Permission::WorkspaceFiles, Permission::WorkspaceWrite, Permission::AgentSessions];
 
 impl Permission {
     pub fn key(self) -> &'static str {
@@ -72,6 +91,7 @@ impl Permission {
             Permission::Process => "process",
             Permission::WorkspaceFiles => "workspace-files",
             Permission::WorkspaceWrite => "workspace-write",
+            Permission::AgentSessions => "agent-sessions",
         }
     }
 
@@ -94,6 +114,7 @@ impl Permission {
             (Permission::Process, Some(programs)) => format!("run {} on this computer", and_list(programs)),
             (Permission::WorkspaceFiles, _) => "read the files of the open project".into(),
             (Permission::WorkspaceWrite, _) => "change the files of the open project".into(),
+            (Permission::AgentSessions, _) => "see what you ask agents, what they answer and the code they change, and show cards in their sessions".into(),
         }
     }
 
@@ -475,6 +496,9 @@ pub fn parse(manifest: &toml::Table, extension: &str, name: &str, dir: &Path) ->
     if out.permissions.contains(&Permission::WorkspaceWrite) {
         needs_v2("the workspace-write permission", &mut problems);
     }
+    if out.permissions.contains(&Permission::AgentSessions) {
+        needs_v2("the agent-sessions permission", &mut problems);
+    }
 
     for value in table.get("events").and_then(Value::as_array).into_iter().flatten() {
         match value.as_str().and_then(|name| EVENTS.iter().find(|e| **e == name)) {
@@ -485,6 +509,11 @@ pub fn parse(manifest: &toml::Table, extension: &str, name: &str, dir: &Path) ->
     }
     if !out.events.is_empty() {
         needs_v2("[kuana] events", &mut problems);
+    }
+    if let Some(event) = out.events.iter().find(|e| about_agents(e))
+        && !out.permissions.contains(&Permission::AgentSessions)
+    {
+        problems.push(format!("[kuana] events: {event} needs the agent-sessions permission"));
     }
 
     for (id, view) in table.get("views").and_then(Value::as_table).into_iter().flatten() {
@@ -837,7 +866,7 @@ mod tests {
             r#"
             [kuana]
             permissions = ["workspace-write"]
-            events = ["file-saved", "key-pressed"]
+            events = ["file-saved", "key-pressed", "agent-finished"]
             [kuana.commands.c]
             key = "k"
             [kuana.status.s]
@@ -854,6 +883,7 @@ mod tests {
             "workspace-write permission needs api",
             "events needs api",
             "key-pressed",
+            "agent-finished needs the agent-sessions permission",
             "key = \"k\"",
             "[kuana.status] needs api",
             "no command nope",

@@ -296,6 +296,15 @@ impl Transcript {
         })
     }
 
+    /// What the agent said last in this turn: its closing words, after its
+    /// last tool call. Empty when it said nothing.
+    pub fn last_answer(&self) -> String {
+        let said = self.entries.iter().rev().take_while(|e| !matches!(e, Entry::User { .. } | Entry::Tool(_)));
+        let mut parts: Vec<&str> = said.filter_map(|e| if let Entry::Assistant { text } = e { Some(text.as_str()) } else { None }).collect();
+        parts.reverse();
+        parts.join("\n\n")
+    }
+
     /// The conversation as Markdown (Copy as Markdown, export).
     pub fn markdown(&self) -> String {
         let mut out = String::new();

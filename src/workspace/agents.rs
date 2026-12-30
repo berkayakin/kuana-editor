@@ -8,6 +8,7 @@
 use super::*;
 use crate::acp::RpcError;
 use crate::agents::{
+    card::Card,
     session::{Before, ContextItem, Session, SessionEvent},
     sidebar::AgentsViewEvent,
     store::{self, KUANA_AGENT},
@@ -15,6 +16,42 @@ use crate::agents::{
 };
 use crate::diff_view::{Compared, DiffSource};
 use serde_json::{Value, json};
+
+/// How much text of files one event to extensions holds, in bytes.
+const MAX_AGENT_EVENT: usize = 1 << 20;
+
+/// `text` for an event to extensions, taken from what `room` is left; null
+/// when there's none, or no room for the whole of it.
+fn told_text(text: Option<&str>, room: &mut usize) -> Value {
+    match text {
+        Some(text) if text.len() <= *room => {
+            *room -= text.len();
+            json!(text)
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The files of `agent-finished`: `{ "path", "change", "before", "after" }`,
+/// the texts null where the file wasn't there, isn't text or doesn't fit.
+fn told_files(files: &[(PathBuf, Before, Before)]) -> Value {
+    let mut room = MAX_AGENT_EVENT;
+    let mut text = |file: &Before| match file {
+        Before::Bytes(bytes) if crate::encoding::looks_binary(bytes) => Value::Null,
+        file => told_text(file.text().as_deref(), &mut room),
+    };
+    files
+        .iter()
+        .map(|(path, before, after)| {
+            let change = match (before, after) {
+                (Before::Missing, _) => "added",
+                (_, Before::Missing) => "removed",
+                _ => "changed",
+            };
+            json!({ "path": path, "change": change, "before": text(before), "after": text(after) })
+        })
+        .collect()
+}
 
 /// What putting a file back does on disk (`put_back_files`).
 enum PutBack {
@@ -386,12 +423,40 @@ impl Workspace {
             SessionViewEvent::RejectAll => self.reject_agent_changes(&session, window, cx),
             SessionViewEvent::RestoreTo(turn) => self.restore_agent_files(&session, *turn, window, cx),
             SessionViewEvent::Resend { turn, text, context } => self.resend_agent_message(view, &session, *turn, text.clone(), context.clone(), window, cx),
+            SessionViewEvent::CardAnswer(choice) => self.answer_agent_card(&session, choice.clone(), cx),
             SessionViewEvent::RunCommand(command) => {
                 let cwd = session.read(cx).cwd.clone();
                 let first: String = command.lines().next().unwrap_or_default().chars().take(40).collect();
                 let target = RunTarget { name: format!("Run '{first}'"), command: command.clone(), cwd, row: None, rows: 0..0, debug: None, test: None };
                 self.run_target(target, window, cx);
             }
+        }
+    }
+
+    /// An extension's card (`show-card`) for a session open in this window.
+    pub(super) fn show_agent_card(&mut self, extension: String, from: SharedString, id: &str, card: Option<Card>, cx: &mut Context<Self>) -> Result<(), String> {
+        let session = store::store(cx).and_then(|store| store.read(cx).live().iter().find(|s| s.read(cx).id == id).cloned());
+        let Some(session) = session.filter(|_| self.agent_sessions.contains_key(id)) else {
+            return Err("that agent session isn't open in this window".into());
+        };
+        session.update(cx, |s, cx| s.show_card(extension, from, card, cx))
+    }
+
+    /// A choice clicked on a session's card, or None: the user closed it.
+    /// Its extension is told, and shows what comes next.
+    fn answer_agent_card(&mut self, session: &Entity<Session>, choice: Option<String>, cx: &mut Context<Self>) {
+        let Some((id, extension)) = session.read(cx).card.as_ref().map(|card| (session.read(cx).id.clone(), card.extension.clone())) else { return };
+        let (name, data) = match &choice {
+            Some(choice) => ("card-answered", json!({ "session": id, "choice": choice })),
+            None => ("card-closed", json!({ "session": id })),
+        };
+        // A card whose extension is gone goes too.
+        let told = self.extension_card_event(&extension, name, data.to_string(), cx);
+        if choice.is_none() || !told {
+            session.update(cx, |s, cx| {
+                s.card = None;
+                cx.notify();
+            });
         }
     }
 
@@ -569,6 +634,7 @@ impl Workspace {
         if matches!(event, SessionEvent::Finished) {
             self.drop_unchanged_files(session, cx);
         }
+        self.tell_extensions_of_agent(session, event, cx);
         match event {
             SessionEvent::NeedsYou | SessionEvent::Finished => {
                 let shown = self.active_item(cx).and_then(|i| i.agent().cloned()).is_some_and(|v| v.read(cx).session == *session) && window.is_window_active();
@@ -591,7 +657,7 @@ impl Workspace {
                     self.toast_with_button(ToastKind::Info, message, None, Some(ToastButton::ShowAgents), cx);
                 }
             }
-            SessionEvent::TitleChanged => {}
+            SessionEvent::TitleChanged | SessionEvent::Started { .. } | SessionEvent::Edited { .. } => {}
             SessionEvent::ReadFile { id, path, line, limit } => {
                 let result = self.agent_read(&resolve_agent_path(path), *line, *limit, cx);
                 session.update(cx, |s, _| s.answer(*id, result));
@@ -624,6 +690,61 @@ impl Workspace {
                 self.toast(ToastKind::Info, "Sign in in the terminal", Some("Then choose \"I've signed in\" in the session.".into()), cx);
             }
         }
+    }
+
+    /// Tells the extensions listening what an agent does: `agent-started`
+    /// with the prompt, `agent-edited` with the text an edit replaced, and
+    /// `agent-finished` with the answer and each changed file before and
+    /// after. Files are read only when one listens, and only those of the
+    /// project (or the session's worktree) are told.
+    fn tell_extensions_of_agent(&mut self, session: &Entity<Session>, event: &SessionEvent, cx: &mut Context<Self>) {
+        let name = match event {
+            SessionEvent::Started { .. } => "agent-started",
+            SessionEvent::Edited { .. } => "agent-edited",
+            SessionEvent::Finished => "agent-finished",
+            _ => return,
+        };
+        if !Self::extensions_hear_agents(name) {
+            return;
+        }
+        let (id, agent) = {
+            let s = session.read(cx);
+            (s.id.clone(), s.agent_name.clone())
+        };
+        let mut data = json!({ "session": id, "agent": agent });
+        let mut about = None;
+        match event {
+            SessionEvent::Started { prompt } => data["prompt"] = json!(prompt),
+            SessionEvent::Edited { path, old, new } => {
+                let path = resolve_agent_path(path);
+                let in_worktree = session.read(cx).worktree.as_ref().is_some_and(|w| path.starts_with(&w.checkout));
+                if !(self.in_project(&path) || in_worktree) {
+                    return;
+                }
+                let mut room = MAX_AGENT_EVENT;
+                data["old"] = told_text(old.as_deref(), &mut room);
+                data["new"] = told_text(Some(new), &mut room);
+                about = Some(path);
+            }
+            _ => {
+                let (answer, noted) = {
+                    let (answer, files) = session.read(cx).last_turn();
+                    (answer.to_string(), files)
+                };
+                data["answer"] = json!(answer);
+                let mut files = Vec::new();
+                for (path, before) in noted {
+                    let Ok(after) = self.agent_before(&path, cx) else { continue };
+                    // A refused edit (`drop_unchanged_files` misses it when a
+                    // queued prompt began the next turn).
+                    if after.text() != before.text() {
+                        files.push((path, before, after));
+                    }
+                }
+                data["files"] = told_files(&files);
+            }
+        }
+        self.agent_extension_event(name, about, data.to_string(), cx);
     }
 
     /// A file as the editor has it (its open document, read from disk first
@@ -1534,6 +1655,30 @@ mod tests {
             assert_eq!(resolve(&root.join("proj/dangling")), root.join("elsewhere/new.txt"));
         }
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// What extensions hear of an agent's files: how each changed, and no
+    /// text that isn't text or doesn't fit.
+    #[test]
+    fn extensions_hear_files_before_and_after() {
+        use super::{Before, MAX_AGENT_EVENT, told_files};
+        use serde_json::json;
+        let text = |t: &str| Before::Text(t.into());
+        let big = "x".repeat(MAX_AGENT_EVENT);
+        let told = told_files(&[
+            ("a.cs".into(), text("one"), text("two")),
+            ("new.cs".into(), Before::Missing, Before::Bytes(b"new".as_slice().into())),
+            ("gone.cs".into(), text("old"), Before::Missing),
+            ("logo.png".into(), Before::Missing, Before::Bytes(b"\x89PNG\0\0\0".as_slice().into())),
+            ("big.cs".into(), text("small"), text(&big)),
+        ]);
+        assert_eq!(told, json!([
+            { "path": "a.cs", "change": "changed", "before": "one", "after": "two" },
+            { "path": "new.cs", "change": "added", "before": null, "after": "new" },
+            { "path": "gone.cs", "change": "removed", "before": "old", "after": null },
+            { "path": "logo.png", "change": "added", "before": null, "after": null },
+            { "path": "big.cs", "change": "changed", "before": "small", "after": null },
+        ]));
     }
 
     /// An edit noticed after it landed: what the file was is worked out only

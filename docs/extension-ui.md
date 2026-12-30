@@ -275,7 +275,7 @@ Everything is under `[kuana]` in `extension.toml`.
 | Key | Meaning |
 | --- | --- |
 | `api` | The interface version the code is built for: `"0.1"` (the default) or `"0.2"`. See [Versions](#versions). |
-| `permissions` | What the code may do beyond its own folder: `"process"`, `"network"`, `"workspace-files"`, `"workspace-write"` (0.2). See [Permissions](#permissions). |
+| `permissions` | What the code may do beyond its own folder: `"process"`, `"network"`, `"workspace-files"`, `"workspace-write"` and `"agent-sessions"` (0.2). See [Permissions](#permissions). |
 | `[kuana.allow]` | Narrows `process` to the programs and `network` to the hosts it lists: `process = ["docker"]`, `network = ["api.github.com", "*.example.com"]`. See [Narrowing permissions](#narrowing-permissions). |
 | `events` | 0.2: what the code's `on-event` hears about. See [Events](#events). |
 | `[kuana.views.<id>]` | A view. `title`; `icon`; `when`: `"always"` (the default), `"file:<name>"` (shown when the project has that file or folder, such as `compose.yaml`) or `"language:<name>"` (shown while a file in that language is open, such as `Go`). |
@@ -371,6 +371,8 @@ is a small extension that uses them: it transforms the selection and counts word
 | `set-status(item, status)` | What a `[kuana.status.<id>]` item shows in this window: text (up to 40 characters), an icon, a tone, a tooltip. None hides it. | |
 | `set-timer(name, seconds, repeat)`, `clear-timer(name)` | Tells `on-event` in `seconds` (1 at least), again and again with `repeat`. | |
 | `spawn-process(name, program, args, cwd, panel)` | Starts a program and comes back at once. Its output goes to `panel` as it comes, when one is named. | `process`, trusted project |
+| `show-card(session, card)` | Shows a card under an agent session's transcript; none takes it away. See [Cards](#cards-in-agent-sessions). | `agent-sessions` |
+| `show-map(shown, open)` | Shows a map (meters, and groups of items drawn as a tree) in a tab. See [Maps](#maps). | |
 | `kill-process(name)` | Ends a program `spawn-process` started, and what it started. The name is free when it returns, and nothing more of that program arrives. | |
 | `append-panel(panel, lines)` | Adds lines to the end of a panel's text, where `show-panel` replaces it. | |
 | `show-results(title, nodes)` | Shows a tree in the Find panel, like Find Usages' results: rows with a label, detail, icon, tone and a place to go (a file, line and column). Same title again: that tab is filled in place. | `workspace-files` for places in project files |
@@ -429,14 +431,64 @@ events = ["file-saved", "editor-changed"]
 | `file-saved` | An explicit Save (not auto-save) | the file | yes |
 | `editor-changed` | The user moved to another file's tab and stayed 200 ms; also for the tab a window opens with | the file | yes |
 | `settings-changed` | The extension's own settings changed | | |
+| `agent-started` | A prompt goes to an agent; `data` is JSON | | |
+| `agent-edited` | An agent's edit of a file is done; `data` is JSON | the file | yes |
+| `agent-finished` | An agent's turn ended; `data` is JSON | | |
 | `timer` | A timer is due (never listed); its name is in `data` | | |
 | `process-output` | A program started with `spawn-process` printed lines; `data` is JSON | | |
 | `process-exited` | Such a program ended (never listed); `data` is JSON | | |
+| `card-answered` | A choice was clicked on the extension's card (never listed); `data` is `{"session": "…", "choice": "…"}` | | |
+| `card-closed` | The user closed the card (never listed); `data` is `{"session": "…"}` | | |
 
 File events come only for files the code can reach: ones in its own folder, and project files when it has
 `workspace-files` (the user is asked before the first one). A save of a file in the extension's own folder always
 arrives, listed or not. There are no events for typing or moving the caret: a command asks for the selection when it
 runs. An error from `on-event` shows as a notification.
+
+#### What agents do
+
+The `agent-…` events follow [agent sessions](ai.md) of the window, whichever agent runs them. They need the
+`agent-sessions` permission, which the user is asked for before the first one. `data` always has `session` (the same
+for every event of one session) and `agent` (its name), and:
+
+| Event | Also in `data` |
+| --- | --- |
+| `agent-started` | `prompt`: what the user asked |
+| `agent-edited` | `old` and `new`: the text before (null in a new file) and after the edit, as the agent reports them: some give the changed part, others (Kuana's own) the whole file |
+| `agent-finished` | `answer`: the agent's closing words. `files`: what the turn changed, each `{ "path", "change", "before", "after" }`, where `change` is `added`, `changed` or `removed` and the texts are the whole file |
+
+`agent-edited` comes while the agent still works, one per edit, when the agent reports the edit's text. Only files in
+the project (or in the session's own worktree) are told. A text is null where there's no file, where it isn't text, or
+where the event would hold over 1 MB of text. The events only tell: an extension can't answer an agent or stop it.
+
+#### Maps
+
+`show-map(shown, open)` draws groups of items as a tree in a tab: a roadmap, a build's stages, what depends on what.
+You say what's on it and Kuana places it: each group goes under the groups in its `needs` and is joined to them. Each
+item has a ring of `total` parts with `done` of them filled in, in its tone's color, and a check mark once all are.
+Meters go across the top as bars; the one that's `selected` is outlined. Clicking an item or a meter runs its
+`command` with its `id` as the target.
+
+With `open`, the map gets a tab, or its tab comes forward; without it, only a map that's already open changes, so
+call it that way whenever your data does. A map is known by its `id`, so its title can change. It isn't kept when the project is reopened.
+A map has at most 8 meters, 100 groups and 1000 items.
+
+#### Cards in agent sessions
+
+`show-card(session, card)` puts a card between a session's transcript and its composer, for something to read or
+answer while the agent works. `session` is the one an `agent-…` event named, open in the same window. From top to
+bottom a card has a title (with a dim detail after it), Markdown text, lines of code (each unchanged, added or
+removed, under a title such as the file's name), choices, a Markdown note and small buttons in a row (`actions`, for
+what isn't an answer: "Later", "Next"). The choices and buttons stay in sight; a long text or code scrolls.
+
+A click on a choice or button tells `on-event` `card-answered` with its id. The card stays until the code shows the
+next one, so an answer can be marked by showing the same card with `success` and `error` tones on its choices and a
+note that explains it. The close button takes the card away and tells `card-closed`; `show-card` with no card takes
+it away from code.
+
+A card carries the extension's name, never takes the keyboard and isn't saved with the session. A session shows one
+at a time: `show-card` fails while another extension's is there. The text and the note may be 16 KB each, with at most
+8 choices and 6 buttons; code past 60 lines is left out.
 
 Kuana doesn't load an extension's code while it starts: the first events are handed over two seconds after the
 first window opens, in order.
@@ -458,6 +510,7 @@ The code can only use what the manifest declares, and Kuana asks the user the fi
 | `network` | make HTTP requests (`http-request`) |
 | `workspace-files` | read the open project's files and open them (`read-project-file`, project paths in `open-file`, `editor`, file events) |
 | `workspace-write` | change the open project's files (`write-project-file`, `apply-edits` on a project file); 0.2 |
+| `agent-sessions` | see what the user asks agents, what they answer and the code they change (the `agent-…` events), and show cards in their sessions (`show-card`); 0.2 |
 
 An allowed permission is remembered; a refused one is asked again after Kuana restarts. Settings → Extensions lists an
 extension's permissions with a **Revoke** link. A call without its permission returns an error saying so.

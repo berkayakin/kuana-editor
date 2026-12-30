@@ -155,12 +155,106 @@ interface types {
         place: option<result-place>,
     }
 
+    /// What an edit did to a line of a card's code.
+    enum line-change {
+        same,
+        added,
+        removed,
+    }
+
+    record card-line {
+        change: line-change,
+        text: string,
+    }
+
+    /// Something to click on a card.
+    record card-choice {
+        /// What `card-answered` says was clicked.
+        id: string,
+        label: string,
+        /// Its color: `success` and `error` for a right and a wrong answer.
+        tone: tone,
+    }
+
+    /// A card under an agent session's transcript, top to bottom.
+    record card {
+        title: string,
+        /// Dim text after the title.
+        detail: option<string>,
+        /// Markdown (at most 16 KB, as the note).
+        text: string,
+        /// What the code is (a file's name), shown over it.
+        code-title: option<string>,
+        /// Lines of code; past 60 they're left out.
+        code: list<card-line>,
+        /// At most 8.
+        choices: list<card-choice>,
+        /// Markdown after the choices.
+        note: option<string>,
+        /// Small buttons in a row at the end (at most 6), such as "Later";
+        /// `card-answered` tells of them as of the choices.
+        actions: list<card-choice>,
+    }
+
+    /// A bar across the top of a map: how far something is.
+    record map-meter {
+        id: string,
+        label: string,
+        /// Dim text under it.
+        detail: option<string>,
+        done: u32,
+        total: u32,
+        tone: tone,
+        /// The chosen one; it's outlined.
+        selected: bool,
+        /// Runs when it's clicked, with `id` as its target.
+        command: option<string>,
+    }
+
+    /// Something in a map's group, with a ring of `total` parts, `done` of
+    /// them filled in (a check mark once all are).
+    record map-item {
+        id: string,
+        label: string,
+        detail: option<string>,
+        tone: tone,
+        done: u32,
+        total: u32,
+        /// Runs when it's clicked, with `id` as its target.
+        command: option<string>,
+    }
+
+    record map-group {
+        id: string,
+        label: string,
+        detail: option<string>,
+        tone: tone,
+        /// The groups (their ids) it's drawn under and joined to. Ones not
+        /// on the map don't count.
+        needs: list<string>,
+        items: list<map-item>,
+    }
+
+    /// Groups of items drawn as a tree, in a tab. At most 8 meters, 100
+    /// groups and 1000 items.
+    record item-map {
+        /// Which of the extension's maps it is: the next one with this id
+        /// takes its place.
+        id: string,
+        title: string,
+        /// Dim text over the groups.
+        text: option<string>,
+        meters: list<map-meter>,
+        groups: list<map-group>,
+    }
+
     /// Something that happened, told to `on-event`.
     record event {
         /// One of the manifest's `events` (`project-opened`, `project-closed`,
         /// `file-opened`, `file-closed`, `file-saved`, `editor-changed`,
-        /// `settings-changed`, `process-output`), or `timer` and
-        /// `process-exited`, which are never listed.
+        /// `settings-changed`, `process-output`, `agent-started`,
+        /// `agent-edited`, `agent-finished`), or `timer`, `process-exited`,
+        /// `card-answered` and `card-closed`, which are never listed.
         name: string,
         /// The file or project folder it's about.
         path: option<string>,
@@ -168,8 +262,11 @@ interface types {
         language: option<string>,
         /// `timer`: the timer's name. `process-output`: JSON, `{"name": "…",
         /// "lines": ["…"]}`. `process-exited`: JSON, `{"name": "…", "status":
-        /// 0}`. Events may say more here later, without a new version of
-        /// the interface.
+        /// 0}`. The `agent-…` events: JSON, `{"session": "…", "agent": "…"}`
+        /// and `prompt`; `old` and `new`; or `answer` and `files`.
+        /// `card-answered`: JSON, `{"session": "…", "choice": "…"}`;
+        /// `card-closed`: `{"session": "…"}`. Events may say more here
+        /// later, without a new version of the interface.
         data: option<string>,
     }
 }
@@ -177,7 +274,7 @@ interface types {
 /// What Kuana does for the code. Calls that need a permission declared in
 /// `[kuana] permissions` fail with an error until the user allows it.
 interface host {
-    use types.{tone, panel-content, diagnostic, process-output, http-response, span, editor-state, text-edit, pick-item, status, result-node};
+    use types.{tone, panel-content, diagnostic, process-output, http-response, span, editor-state, text-edit, pick-item, status, result-node, card, item-map};
 
     // ---- As in 0.1 ----
 
@@ -255,6 +352,20 @@ interface host {
     /// What one of the extension's status bar items (`[kuana.status.<id>]`)
     /// shows in the window the call is for; none hides it.
     set-status: func(item: string, status: option<status>);
+
+    /// Shows a card under the transcript of an agent session (`session`, as
+    /// the `agent-…` events name it) open in the window the call is for, in
+    /// place of the extension's last one there; none takes it away
+    /// (`agent-sessions`). `on-event` hears `card-answered` when a choice is
+    /// clicked (the card stays: show the next one, or none) and
+    /// `card-closed` when the user closes it. A session shows one card:
+    /// fails while another extension's is there.
+    show-card: func(session: string, card: option<card>) -> result<_, string>;
+
+    /// Shows a map in a tab of the window the call is for, in place of the
+    /// extension's one with the same id. `open`: opens a tab for it, or
+    /// brings its tab forward; otherwise only a map already open changes.
+    show-map: func(shown: item-map, open: bool) -> result<_, string>;
 
     // ---- New in 0.2: timers ----
 

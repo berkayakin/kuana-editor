@@ -139,6 +139,8 @@ pub enum SessionViewEvent {
     /// (the workspace asks about the files changed since, then
     /// `Session::edit_and_send`).
     Resend { turn: usize, text: String, context: Vec<ContextItem> },
+    /// A choice clicked on the card an extension shows here, or None: closed.
+    CardAnswer(Option<String>),
 }
 
 pub struct SessionView {
@@ -1530,6 +1532,17 @@ impl SessionView {
         col.into_any_element()
     }
 
+    /// The card an extension shows, over the composer so it stays in sight.
+    fn render_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let view = cx.entity().downgrade();
+        let answer = move |choice: Option<String>, _: &mut Window, cx: &mut App| {
+            view.update(cx, |_, cx| cx.emit(SessionViewEvent::CardAnswer(choice))).ok();
+        };
+        let height = f32::from(window.viewport_size().height);
+        let card = self.session.read(cx).card.as_ref()?.render(self.chat_size / (Theme::get(cx).ui_font_size + 1.), self.scale, height, Rc::new(answer), cx);
+        Some(div().flex_shrink_0().mx_3().mb_2().child(card).into_any_element())
+    }
+
     // ---- Header, changes, composer -----------------------------------------------------
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1963,6 +1976,7 @@ impl Render for SessionView {
                         )
                     }),
             )
+            .children(self.render_card(window, cx))
             .child(self.render_composer(window, cx))
     }
 }
@@ -2365,6 +2379,75 @@ mod tests {
         // A whole file isn't trimmed: one that isn't UTF-8 reads as Windows-1252.
         assert_eq!(mentioned_text(&[b'a', 0xE9], 2), "aé");
         assert_eq!(mentioned_text(b"plain", 5), "plain");
+    }
+
+    /// The card shows whole over the composer, and its clicks go out.
+    #[gpui::test]
+    fn a_card_shows_and_tells_what_was_clicked(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            agents::{
+                card::{Card, Choice, LineChange},
+                session::Launcher,
+            },
+            extensions::ui_host::Tone,
+        };
+        use gpui::{Modifiers, VisualTestContext};
+        cx.update(|cx| {
+            cx.set_global(Theme::blank_for_tests());
+            crate::keymap::install(cx);
+        });
+        let session = cx.new(|_| Session::new("kuana".into(), "Kuana Agent".into(), PathBuf::from("/p"), Launcher::Kuana(Arc::new(|| Err("no model".into())))));
+        let window = cx.add_window(|_, cx| SessionView::new(session.clone(), cx));
+        let view = window.root(cx).unwrap();
+        let clicked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let heard = clicked.clone();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, event: &SessionViewEvent, _| {
+                if let SessionViewEvent::CardAnswer(choice) = event {
+                    heard.borrow_mut().push(choice.clone());
+                }
+            })
+            .detach();
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(px(700.), px(800.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("agent-card").is_none(), "no card yet");
+
+        let choice = |id: &str| Choice { id: id.into(), label: format!("Answer {id}"), tone: Tone::Normal };
+        let card = Card {
+            title: "What does this change?".into(),
+            text: "Read the **code**.".into(),
+            code_title: Some("a.cs".into()),
+            code: vec![(LineChange::Removed, "a();".into()), (LineChange::Added, "await a();".into())],
+            choices: vec![choice("one"), choice("two")],
+            note: Some("Because.".into()),
+            actions: vec![choice("later")],
+            ..Default::default()
+        };
+        session.update(cx, |s, cx| s.show_card("quiz".into(), "Quiz".into(), Some(card.clone()), cx).unwrap());
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("agent-card").expect("the card shows");
+        for selector in ["card-choice-1", "card-action-0", "card-close"] {
+            let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
+            assert!(shown.contains(&at.center()), "{selector} is on the card");
+            cx.simulate_mouse_move(at.center(), None, Modifiers::default());
+            cx.simulate_click(at.center(), Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(*clicked.borrow(), [Some("two".to_string()), Some("later".to_string()), None]);
+
+        // However long the code, the choices are in sight without scrolling.
+        let long = Card { code: vec![(LineChange::Added, "await a();".into()); 50], note: None, ..card };
+        session.update(cx, |s, cx| s.show_card("quiz".into(), "Quiz".into(), Some(long), cx).unwrap());
+        for height in [800., 500.] {
+            cx.simulate_resize(gpui::size(px(700.), px(height)));
+            cx.run_until_parked();
+            let shown = cx.debug_bounds("agent-card").expect("the card shows");
+            assert!(shown.size.height <= px(height * 0.55 + 1.), "{shown:?} leaves room for the transcript");
+            let last = cx.debug_bounds("card-action-0").expect("the last button shows");
+            assert!(last.bottom() <= shown.bottom() && last.top() > shown.top(), "{last:?} is within {shown:?}");
+        }
     }
 
     #[test]

@@ -39,6 +39,7 @@ mod document_diff;
 mod document_store;
 mod downloads;
 mod editor;
+mod extension_map;
 mod extension_panel;
 mod extension_view;
 mod extensions;

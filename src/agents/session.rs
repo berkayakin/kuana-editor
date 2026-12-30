@@ -8,7 +8,7 @@
 //! session's own ([`super::terminals`]).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -23,7 +23,7 @@ use super::{
     checkpoints::Checkpoints,
     history, kuana_agent,
     terminals::Terminals,
-    transcript::{Entry, Kind, Level, Permission, PermissionOption, Tool, ToolContent, Transcript},
+    transcript::{Entry, Kind, Level, Permission, PermissionOption, Status, Tool, ToolContent, Transcript},
 };
 use crate::acp::{self, Agent, FromAgent, Responder, RpcError, schema};
 
@@ -183,6 +183,12 @@ impl ContextItem {
 pub enum SessionEvent {
     /// The agent asked for permission (the user should know if they're elsewhere).
     NeedsYou,
+    /// A prompt went to the agent: its text.
+    Started { prompt: String },
+    /// A tool call that changed `path` is done: the text before (`old` None:
+    /// a new file) and after, as its diff has them (the changed part, or the
+    /// whole file, as Kuana's own agent gives it).
+    Edited { path: PathBuf, old: Option<String>, new: String },
     /// A turn ended.
     Finished,
     TitleChanged,
@@ -225,6 +231,9 @@ pub struct Session {
     /// The Git worktree of its own it works in (`worktree.rs`), if any.
     pub worktree: Option<super::worktree::Worktree>,
     pub terminals: Terminals,
+    /// The card an extension shows under the transcript (`show_card`); it
+    /// isn't saved.
+    pub card: Option<super::card::ShownCard>,
     /// Prompts sent while a turn ran, sent after it.
     pub queued: Vec<(String, Vec<ContextItem>)>,
     launcher: Launcher,
@@ -237,6 +246,11 @@ pub struct Session {
     /// transcript already holds.
     replaying: bool,
     turn: usize,
+    /// The turn that ended last and its answer. `Finished` is heard once a
+    /// queued prompt may have begun the next one.
+    ended: (usize, String),
+    /// This turn's tool calls whose edits were told (`SessionEvent::Edited`).
+    told_edits: HashSet<String>,
     /// A prompt sent before the agent was ready: made into content blocks
     /// once it's connected, when it's known whether it takes embedded files.
     pending_prompt: Option<(String, Vec<ContextItem>)>,
@@ -319,6 +333,8 @@ impl Session {
             replaying: false,
             // Turns go on from the saved transcript's (`turn_of` counts them).
             turn: user_messages,
+            ended: (0, String::new()),
+            told_edits: HashSet::new(),
             pending_prompt: None,
             mcp_servers: Vec::new(),
             pending_rewind: None,
@@ -331,7 +347,22 @@ impl Session {
             connecting: None,
             ticker: None,
             saving: None,
+            card: None,
         }
+    }
+
+    /// Shows an extension's card, or takes it away: only its own, never
+    /// another extension's.
+    pub fn show_card(&mut self, extension: String, from: gpui::SharedString, card: Option<super::card::Card>, cx: &mut Context<Self>) -> Result<(), String> {
+        let others = self.card.as_ref().is_some_and(|shown| shown.extension != extension);
+        match card {
+            Some(_) if others => return Err("another extension's card is shown there".into()),
+            Some(card) => self.card = Some(super::card::ShownCard::new(extension, from, card)),
+            None if others => {}
+            None => self.card = None,
+        }
+        cx.notify();
+        Ok(())
     }
 
     pub fn summary(&self) -> history::Summary {
@@ -785,6 +816,7 @@ impl Session {
     fn run_prompt(&mut self, rewind: Option<usize>, blocks: Vec<Value>, cx: &mut Context<Self>) {
         let (Some(agent), Some(id)) = (self.agent.clone(), self.acp_session.clone()) else { return };
         self.state = State::Running;
+        self.tell_started(cx);
         self.turn_task = Some(cx.spawn(async move |this, cx| {
             if let Some(turn) = rewind
                 && let Err(error) = agent.ext::<Value>("_kuana/rewind", json!({ "sessionId": id, "turn": turn })).await
@@ -799,6 +831,16 @@ impl Session {
             this.update(cx, |s, cx| s.turn_ended(result, cx)).ok();
         }));
         cx.notify();
+    }
+
+    /// A turn begins: tells the prompt it answers, the last one sent.
+    fn tell_started(&mut self, cx: &mut Context<Self>) {
+        self.told_edits.clear();
+        let prompt = self.transcript.entries.iter().rev().find_map(|e| match e {
+            Entry::User { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        cx.emit(SessionEvent::Started { prompt: prompt.unwrap_or_default() });
     }
 
     /// Whether the agent can go back in the conversation: Kuana's own (the
@@ -844,6 +886,7 @@ impl Session {
         let Some(at) = self.user_entry(turn) else { return };
         self.transcript.truncate(at + 1);
         self.state = State::Running;
+        self.tell_started(cx);
         self.updated = history::now();
         self.turn_task = Some(cx.spawn(async move |this, cx| {
             let result = agent.ext::<schema::PromptResponse>("_kuana/retry", json!({ "sessionId": id, "turn": turn })).await;
@@ -891,6 +934,7 @@ impl Session {
         }
         self.updated = history::now();
         self.save(cx);
+        self.ended = (self.turn, self.transcript.last_answer());
         cx.emit(SessionEvent::Finished);
         if !self.queued.is_empty() && self.state == State::Idle {
             let (text, context) = self.queued.remove(0);
@@ -1013,6 +1057,13 @@ impl Session {
         self.checkpoints.of_turn(self.turn)
     }
 
+    /// The answer of the turn that ended last, and the files noted in it
+    /// with what they were before it.
+    pub fn last_turn(&self) -> (&str, Vec<(PathBuf, Before)>) {
+        let (turn, answer) = &self.ended;
+        (answer, self.checkpoints.of_turn(*turn))
+    }
+
     /// `path` ended the turn as it began it (an edit refused): it didn't change.
     pub fn unchanged(&mut self, path: &std::path::Path) {
         self.checkpoints.forget(self.turn, path);
@@ -1040,6 +1091,26 @@ impl Session {
         for (path, old, new) in edits {
             if path.is_absolute() && !self.noted(&path) {
                 cx.emit(SessionEvent::WillEdit { path, old, new });
+            }
+        }
+    }
+
+    /// The edits of a tool call that's done, told once: `SessionEvent::Edited`.
+    fn tell_edits(&mut self, tool_id: &str, cx: &mut Context<Self>) {
+        let Some(tool) = self.transcript.tool(tool_id).filter(|t| t.status == Status::Done) else { return };
+        let edits: Vec<SessionEvent> = tool
+            .content
+            .iter()
+            .filter_map(|content| match content {
+                ToolContent::Diff { path, old, new } if path.is_absolute() => {
+                    Some(SessionEvent::Edited { path: path.clone(), old: old.clone(), new: new.clone() })
+                }
+                _ => None,
+            })
+            .collect();
+        if !edits.is_empty() && self.told_edits.insert(tool_id.to_string()) {
+            for edit in edits {
+                cx.emit(edit);
             }
         }
     }
@@ -1157,6 +1228,7 @@ impl Session {
                 if self.transcript.apply(update) {
                     if let Some(id) = tool_id {
                         self.announce_edits(&id, cx);
+                        self.tell_edits(&id, cx);
                     }
                     self.save_soon(cx);
                 } else {
@@ -1421,12 +1493,32 @@ mod tests {
         assert!(auth_method(json!({ "id": "key", "name": "API key" })).unwrap().terminal.is_none());
     }
 
+    /// A session shows one extension's card at a time, and only that
+    /// extension changes it or takes it away.
+    #[gpui::test]
+    fn a_card_is_its_extensions_alone(cx: &mut gpui::TestAppContext) {
+        use crate::agents::card::Card;
+        use gpui::AppContext as _;
+        let choose: crate::agents::kuana_agent::Chooser = Arc::new(|| Err("no model".into()));
+        let session = cx.new(|_| Session::new("kuana".into(), "Kuana Agent".into(), PathBuf::from("/p"), Launcher::Kuana(choose)));
+        session.update(cx, |s, cx| {
+            let card = |title: &str| Some(Card { title: title.into(), ..Default::default() });
+            let shown = |s: &Session| s.card.as_ref().map(|c| (c.extension.clone(), c.card.title.clone()));
+            s.show_card("quiz".into(), "Quiz".into(), card("One"), cx).unwrap();
+            s.show_card("quiz".into(), "Quiz".into(), card("Two"), cx).unwrap();
+            assert!(s.show_card("other".into(), "Other".into(), card("Mine"), cx).is_err());
+            s.show_card("other".into(), "Other".into(), None, cx).unwrap();
+            assert_eq!(shown(s), Some(("quiz".into(), "Two".into())));
+            s.show_card("quiz".into(), "Quiz".into(), None, cx).unwrap();
+            assert_eq!(shown(s), None);
+        });
+    }
+
     /// A whole session with Kuana's agent against a fake provider: the
     /// prompt, a read, an edit and a command the user allows, the file
     /// written through the workspace's side, the answer, and the save.
     #[gpui::test]
     fn a_session_runs_a_turn_with_permissions_and_saves(cx: &mut gpui::TestAppContext) {
-        use crate::agents::transcript::Status;
         use crate::ai::stream::test_server;
         use gpui::AppContext as _;
 
@@ -1474,8 +1566,16 @@ mod tests {
         // The workspace's part: files read and written, as `on_session_event` does.
         let needs_you = std::rc::Rc::new(std::cell::Cell::new(0));
         let asked = needs_you.clone();
+        let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let tell = told.clone();
         cx.update(|cx| {
             cx.subscribe(&session, move |session, event: &SessionEvent, cx| match event {
+                SessionEvent::Started { prompt } => tell.borrow_mut().push(format!("started: {prompt}")),
+                SessionEvent::Edited { path, old, new } => {
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    tell.borrow_mut().push(format!("edited {name}: {} -> {}", old.as_deref().unwrap_or("(new)").trim(), new.trim()));
+                }
+                SessionEvent::Finished => tell.borrow_mut().push("finished".into()),
                 SessionEvent::ReadFile { id, path, .. } => {
                     let content = std::fs::read_to_string(path).unwrap();
                     session.update(cx, |s, _| s.answer(*id, Ok(json!({ "content": content }))));
@@ -1552,6 +1652,12 @@ mod tests {
         let embedded = parts.iter().filter_map(|p| p["text"].as_str()).find(|t| t.ends_with("notes.md\">\nbe brief\n</context>"));
         assert!(embedded.is_some_and(|t| !t.contains("file://")), "{first}");
         assert_eq!(needs_you.get(), 2, "the edit and the command asked");
+        session.read_with(cx, |s, _| {
+            let (answer, files) = s.last_turn();
+            assert_eq!(answer, "Done.", "its closing words only");
+            assert_eq!(files.iter().map(|(_, before)| before.text()).collect::<Vec<_>>(), [Some("hello world\n".to_string())]);
+        });
+        assert_eq!(*told.borrow(), ["started: Say goodbye and check it", "edited a.txt: hello world -> goodbye world", "finished"]);
         assert!(from_notification);
         let (finished, asked) = session.read_with(cx, |s, _| s.notification(false));
         assert_eq!((finished.title.as_ref(), finished.actions.len(), asked), ("Kuana Agent finished", 0, None));

@@ -53,7 +53,11 @@ use super::{
     results::{self, ResultItem},
     wasm::{self, ENGINE},
 };
-use crate::lsp::servers;
+use crate::{
+    agents::card::{Card, Choice, LineChange},
+    extension_map::{Group, Map, MapItem, Meter},
+    lsp::servers,
+};
 
 mod v1 {
     wasmtime::component::bindgen!({
@@ -143,6 +147,55 @@ macro_rules! shared_types {
 
 shared_types!(wit1);
 shared_types!(wit2);
+
+impl From<wit2::Card> for Card {
+    fn from(card: wit2::Card) -> Self {
+        let line = |line: wit2::CardLine| {
+            let change = match line.change {
+                wit2::LineChange::Same => LineChange::Same,
+                wit2::LineChange::Added => LineChange::Added,
+                wit2::LineChange::Removed => LineChange::Removed,
+            };
+            (change, line.text)
+        };
+        let choice = |c: wit2::CardChoice| Choice { id: c.id, label: c.label, tone: c.tone.into() };
+        Card {
+            title: card.title,
+            detail: card.detail,
+            text: card.text,
+            code_title: card.code_title,
+            code: card.code.into_iter().map(line).collect(),
+            choices: card.choices.into_iter().map(choice).collect(),
+            note: card.note,
+            actions: card.actions.into_iter().map(choice).collect(),
+        }
+    }
+}
+
+impl From<wit2::ItemMap> for Map {
+    fn from(map: wit2::ItemMap) -> Self {
+        let item = |i: wit2::MapItem| MapItem { id: i.id, label: i.label, detail: i.detail, tone: i.tone.into(), done: i.done, total: i.total, command: i.command };
+        let group = |g: wit2::MapGroup| Group {
+            id: g.id,
+            label: g.label,
+            detail: g.detail,
+            tone: g.tone.into(),
+            needs: g.needs,
+            items: g.items.into_iter().map(item).collect(),
+        };
+        let meter = |m: wit2::MapMeter| Meter {
+            id: m.id,
+            label: m.label,
+            detail: m.detail,
+            done: m.done,
+            total: m.total,
+            tone: m.tone.into(),
+            selected: m.selected,
+            command: m.command,
+        };
+        Map { id: map.id, title: map.title, text: map.text, meters: map.meters.into_iter().map(meter).collect(), groups: map.groups.into_iter().map(group).collect() }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeItem {
@@ -245,6 +298,10 @@ pub enum Request {
     /// Sets the window's timer `name` (`every`: seconds, and whether it
     /// repeats), or clears it.
     Timer { window: u64, extension: String, name: String, every: Option<(u32, bool)> },
+    /// The card under an agent session's transcript (none: takes it away).
+    ShowCard { window: u64, extension: String, session: String, card: Option<Card>, answer: oneshot::Sender<Result<(), String>> },
+    /// A map in a tab; with `open` off, only when its tab is there already.
+    ShowMap { window: u64, extension: String, map: Map, open: bool },
     /// A tree for the Find panel, in the tab named `title`.
     ShowResults { window: u64, extension: String, title: String, items: Vec<ResultItem> },
 }
@@ -1031,6 +1088,19 @@ impl v2::kuana::extension::host::Host for HostState {
         }
         let items = results::tree(rows)?;
         send(Request::ShowResults { window: self.caller.window, extension: self.extension.clone(), title, items });
+        Ok(())
+    }
+
+    fn show_card(&mut self, session: String, card: Option<wit2::Card>) -> Result<(), String> {
+        self.allow(Permission::AgentSessions)?;
+        let card = card.map(|card| Card::from(card).checked()).transpose()?;
+        let extension = self.extension.clone();
+        self.ask(|window, answer| Request::ShowCard { window, extension, session, card, answer }).unwrap_or_else(|| Err("its window closed".into()))
+    }
+
+    fn show_map(&mut self, map: wit2::ItemMap, open: bool) -> Result<(), String> {
+        let map = Map::from(map).checked()?;
+        send(Request::ShowMap { window: self.caller.window, extension: self.extension.clone(), map, open });
         Ok(())
     }
 

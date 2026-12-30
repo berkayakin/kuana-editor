@@ -1,6 +1,6 @@
 //! What a pane's tab shows: a text editor, an image, a Markdown preview, a
-//! Git / Local History diff, a multibuffer (excerpts of many files) or an
-//! agent session.
+//! Git / Local History diff, a multibuffer (excerpts of many files), an
+//! agent session or an extension's map.
 //! Each kind is its own view implementing
 //! [`Item`], the surface the workspace needs to draw its tab, save, close
 //! and keep it in the session; [`PaneItem`] is the handle panes hold.
@@ -24,6 +24,7 @@ use crate::{
     diff_view::DiffView,
     editor::Editor,
     encoding::TextEncoding,
+    extension_map::ExtensionMap,
     image_view::ImageView,
     markdown_preview::MarkdownPreview,
     multibuffer::MultiBufferView,
@@ -295,6 +296,7 @@ pub enum PaneItem {
     Diff(Entity<DiffView>),
     Excerpts(Entity<MultiBufferView>),
     Agent(Entity<SessionView>),
+    Map(Entity<ExtensionMap>),
 }
 
 impl From<Entity<Editor>> for PaneItem {
@@ -331,6 +333,7 @@ impl PaneItem {
             PaneItem::Diff(d) => d.read(cx),
             PaneItem::Excerpts(m) => m.read(cx),
             PaneItem::Agent(a) => a.read(cx),
+            PaneItem::Map(m) => m.read(cx),
         }
     }
 
@@ -342,6 +345,7 @@ impl PaneItem {
             PaneItem::Diff(d) => d.entity_id(),
             PaneItem::Excerpts(m) => m.entity_id(),
             PaneItem::Agent(a) => a.entity_id(),
+            PaneItem::Map(m) => m.entity_id(),
         }
     }
 
@@ -369,6 +373,13 @@ impl PaneItem {
     pub fn agent(&self) -> Option<&Entity<SessionView>> {
         match self {
             PaneItem::Agent(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn map(&self) -> Option<&Entity<ExtensionMap>> {
+        match self {
+            PaneItem::Map(m) => Some(m),
             _ => None,
         }
     }
@@ -401,6 +412,7 @@ impl PaneItem {
             PaneItem::Diff(d) => d.clone().into(),
             PaneItem::Excerpts(m) => m.clone().into(),
             PaneItem::Agent(a) => a.clone().into(),
+            PaneItem::Map(m) => m.clone().into(),
         }
     }
 
@@ -446,6 +458,10 @@ impl PaneItem {
             PaneItem::Diff(d) => PaneItem::Diff(cx.new(|cx| DiffView::split_of(d, cx))),
             PaneItem::Excerpts(m) => PaneItem::Excerpts(cx.new(|cx| MultiBufferView::split_of(m, cx))),
             PaneItem::Agent(a) => PaneItem::Agent(cx.new(|cx| SessionView::split_of(a, cx))),
+            PaneItem::Map(m) => {
+                let (extension, map) = m.read(cx).shown();
+                PaneItem::Map(cx.new(|cx| ExtensionMap::new(extension, map, cx)))
+            }
         }
     }
 }

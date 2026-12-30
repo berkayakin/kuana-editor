@@ -1737,6 +1737,7 @@ impl Workspace {
             PaneItem::Excerpts(view) => self.add_multibuffer(view, window, cx),
             PaneItem::Preview(preview) => self.add_preview(preview, window, cx),
             PaneItem::Agent(view) => self.add_agent_tab(view, window, cx),
+            PaneItem::Map(map) => self.add_extension_map(map, window, cx),
             PaneItem::Image(_) => {}
         }
         self.active_pane.update(cx, |pane, cx| {
@@ -1915,7 +1916,7 @@ impl Workspace {
                     self.load_tab(&editor, cx);
                 }
             }
-            PaneItem::Image(_) | PaneItem::Diff(_) | PaneItem::Excerpts(_) | PaneItem::Agent(_) => {}
+            PaneItem::Image(_) | PaneItem::Diff(_) | PaneItem::Excerpts(_) | PaneItem::Agent(_) | PaneItem::Map(_) => {}
         }
     }
 
