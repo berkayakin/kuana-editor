@@ -32,25 +32,27 @@ fn told_text(text: Option<&str>, room: &mut usize) -> Value {
     }
 }
 
-/// The files of `agent-finished`: `{ "path", "change", "before", "after" }`,
-/// the texts null where the file wasn't there, isn't text or doesn't fit.
-fn told_files(files: &[(PathBuf, Before, Before)]) -> Value {
-    let mut room = MAX_AGENT_EVENT;
-    let mut text = |file: &Before| match file {
-        Before::Bytes(bytes) if crate::encoding::looks_binary(bytes) => Value::Null,
-        file => told_text(file.text().as_deref(), &mut room),
+/// Whether a file of `len` bytes can't fit in `room` whatever its encoding:
+/// as UTF-8, text is at least half as long as in any other.
+fn too_long(len: usize, room: usize) -> bool {
+    len / 2 > room
+}
+
+/// A file of `agent-finished`: `{ "path", "change", "before", "after" }`, the
+/// texts null where the file wasn't there, isn't text or doesn't fit in what
+/// `room` is left. No `after`: it's there, too long to be read.
+fn told_file(path: &Path, before: &Before, after: Option<&Before>, room: &mut usize) -> Value {
+    let change = match (before, after) {
+        (Before::Missing, _) => "added",
+        (_, Some(Before::Missing)) => "removed",
+        _ => "changed",
     };
-    files
-        .iter()
-        .map(|(path, before, after)| {
-            let change = match (before, after) {
-                (Before::Missing, _) => "added",
-                (_, Before::Missing) => "removed",
-                _ => "changed",
-            };
-            json!({ "path": path, "change": change, "before": text(before), "after": text(after) })
-        })
-        .collect()
+    let mut text = |file: &Before| match file {
+        file if too_long(file.len(), *room) => Value::Null,
+        Before::Bytes(bytes) if crate::encoding::looks_binary(bytes) => Value::Null,
+        file => told_text(file.text().as_deref(), room),
+    };
+    json!({ "path": path, "change": change, "before": text(before), "after": after.map_or(Value::Null, text) })
 }
 
 /// What putting a file back does on disk (`put_back_files`).
@@ -696,7 +698,8 @@ impl Workspace {
     /// with the prompt, `agent-edited` with the text an edit replaced, and
     /// `agent-finished` with the answer and each changed file before and
     /// after. Files are read only when one listens, and only those of the
-    /// project (or the session's worktree) are told.
+    /// project (or the session's worktree) are told: not one outside them,
+    /// though the user let the agent write it.
     fn tell_extensions_of_agent(&mut self, session: &Entity<Session>, event: &SessionEvent, cx: &mut Context<Self>) {
         let name = match event {
             SessionEvent::Started { .. } => "agent-started",
@@ -717,8 +720,7 @@ impl Workspace {
             SessionEvent::Started { prompt } => data["prompt"] = json!(prompt),
             SessionEvent::Edited { path, old, new } => {
                 let path = resolve_agent_path(path);
-                let in_worktree = session.read(cx).worktree.as_ref().is_some_and(|w| path.starts_with(&w.checkout));
-                if !(self.in_project(&path) || in_worktree) {
+                if !self.in_project_or_worktree(session, &path, cx) {
                     return;
                 }
                 let mut room = MAX_AGENT_EVENT;
@@ -732,19 +734,50 @@ impl Workspace {
                     (answer.to_string(), files)
                 };
                 data["answer"] = json!(answer);
-                let mut files = Vec::new();
-                for (path, before) in noted {
-                    let Ok(after) = self.agent_before(&path, cx) else { continue };
-                    // A refused edit (`drop_unchanged_files` misses it when a
-                    // queued prompt began the next turn).
-                    if after.text() != before.text() {
-                        files.push((path, before, after));
-                    }
-                }
-                data["files"] = told_files(&files);
+                data["files"] = self.files_told(session, noted, cx);
             }
         }
         self.agent_extension_event(name, about, data.to_string(), cx);
+    }
+
+    /// Whether `path` is in the project, or in the session's own worktree.
+    fn in_project_or_worktree(&self, session: &Entity<Session>, path: &Path, cx: &App) -> bool {
+        self.in_project(path) || session.read(cx).worktree.as_ref().is_some_and(|w| path.starts_with(&w.checkout))
+    }
+
+    /// The files of `agent-finished`, of those `noted` with what they were.
+    fn files_told(&mut self, session: &Entity<Session>, noted: Vec<(PathBuf, Before)>, cx: &mut Context<Self>) -> Value {
+        let mut room = MAX_AGENT_EVENT;
+        let mut files = Vec::new();
+        for (path, before) in noted {
+            if !self.in_project_or_worktree(session, &path, cx) {
+                continue;
+            }
+            // Its length says that it changed, and that it won't fit: no need to read it.
+            let len = self.agent_file_len(&path, cx);
+            let after = if too_long(len, room) && len != before.len() {
+                None
+            } else {
+                let Ok(after) = self.agent_before(&path, cx) else { continue };
+                // A refused edit (`drop_unchanged_files` misses it when a
+                // queued prompt began the next turn).
+                if after.text() == before.text() {
+                    continue;
+                }
+                Some(after)
+            };
+            files.push(told_file(&path, &before, after.as_ref(), &mut room));
+        }
+        files.into()
+    }
+
+    /// How long a file is as `agent_before` would have it, in bytes, without
+    /// reading it; 0 when it's not there.
+    fn agent_file_len(&mut self, path: &Path, cx: &mut Context<Self>) -> usize {
+        match self.agent_document(path, cx) {
+            Some(editor) => editor.read(cx).doc.read(cx).rope().len_bytes(),
+            None => crate::fs::metadata(path).map_or(0, |m| m.len() as usize),
+        }
     }
 
     /// A file as the editor has it (its open document, read from disk first
@@ -833,8 +866,7 @@ impl Workspace {
     /// have landed already, what the file was is worked out where that's
     /// certain (`landed_before`); else it's kept as it is.
     fn agent_will_edit(&mut self, session: &Entity<Session>, path: PathBuf, old: Option<&str>, new: Option<&str>, cx: &mut Context<Self>) {
-        let in_worktree = session.read(cx).worktree.as_ref().is_some_and(|w| path.starts_with(&w.checkout));
-        if !(self.in_project(&path) || in_worktree) || session.read(cx).noted(&path) {
+        if !self.in_project_or_worktree(session, &path, cx) || session.read(cx).noted(&path) {
             return;
         }
         let Ok(mut before) = self.agent_before(&path, cx) else { return };
@@ -1661,23 +1693,74 @@ mod tests {
     /// text that isn't text or doesn't fit.
     #[test]
     fn extensions_hear_files_before_and_after() {
-        use super::{Before, MAX_AGENT_EVENT, told_files};
-        use serde_json::json;
+        use super::{Before, MAX_AGENT_EVENT, told_file};
+        use serde_json::{Value, json};
         let text = |t: &str| Before::Text(t.into());
         let big = "x".repeat(MAX_AGENT_EVENT);
-        let told = told_files(&[
-            ("a.cs".into(), text("one"), text("two")),
-            ("new.cs".into(), Before::Missing, Before::Bytes(b"new".as_slice().into())),
-            ("gone.cs".into(), text("old"), Before::Missing),
-            ("logo.png".into(), Before::Missing, Before::Bytes(b"\x89PNG\0\0\0".as_slice().into())),
-            ("big.cs".into(), text("small"), text(&big)),
-        ]);
+        let mut room = MAX_AGENT_EVENT;
+        let told: Value = [
+            ("a.cs", text("one"), Some(text("two"))),
+            ("new.cs", Before::Missing, Some(Before::Bytes(b"new".as_slice().into()))),
+            ("gone.cs", text("old"), Some(Before::Missing)),
+            ("logo.png", Before::Missing, Some(Before::Bytes(b"\x89PNG\0\0\0".as_slice().into()))),
+            ("big.cs", text("small"), Some(text(&big))),
+            ("unread.cs", text("small"), None),
+        ]
+        .into_iter()
+        .map(|(path, before, after)| told_file(path.as_ref(), &before, after.as_ref(), &mut room))
+        .collect();
         assert_eq!(told, json!([
             { "path": "a.cs", "change": "changed", "before": "one", "after": "two" },
             { "path": "new.cs", "change": "added", "before": null, "after": "new" },
             { "path": "gone.cs", "change": "removed", "before": "old", "after": null },
             { "path": "logo.png", "change": "added", "before": null, "after": null },
             { "path": "big.cs", "change": "changed", "before": "small", "after": null },
+            { "path": "unread.cs", "change": "changed", "before": "small", "after": null },
+        ]));
+    }
+
+    /// A file outside the project isn't told, though the user let the agent
+    /// write it; the session's own worktree is. One too long for the event
+    /// is told without its text.
+    #[gpui::test]
+    fn extensions_hear_only_of_the_projects_files(cx: &mut gpui::TestAppContext) {
+        use super::super::harness::{self, TempProject};
+        use super::{Before, MAX_AGENT_EVENT, Session};
+        use crate::agents::{session::Launcher, worktree::Worktree};
+        use gpui::AppContext as _;
+        let huge = "x".repeat(MAX_AGENT_EVENT * 2 + 2);
+        let project = TempProject::new(&[("a.txt", "new\n"), ("same.txt", "same\n"), ("huge.txt", &huge)]);
+        let outside = TempProject::new(&[("secret.txt", "new secret\n")]);
+        let checkout = TempProject::new(&[("b.txt", "new\n")]);
+        harness::init(cx);
+        let ws = harness::workspace(cx);
+        ws.open_project(cx, &project.dir);
+        let choose: crate::agents::kuana_agent::Chooser = std::sync::Arc::new(|| Err("no model".into()));
+        let session = cx.new(|_| Session::new("kuana".into(), "Kuana Agent".into(), project.dir.clone(), Launcher::Kuana(choose)));
+        session.update(cx, |s, _| {
+            s.worktree = Some(Worktree {
+                path: checkout.dir.clone(),
+                checkout: checkout.dir.clone(),
+                branch: "kuana/try".into(),
+                base: String::new(),
+                project: project.dir.clone(),
+                repo: project.dir.clone(),
+                removed: false,
+            });
+        });
+        let was = |text: &str| Before::Bytes(text.as_bytes().into());
+        let noted = vec![
+            (outside.path("secret.txt"), was("old secret\n")),
+            (project.path("a.txt"), was("old\n")),
+            (project.path("same.txt"), was("same\n")),
+            (project.path("huge.txt"), was("small\n")),
+            (checkout.path("b.txt"), was("old\n")),
+        ];
+        let told = ws.update(cx, |ws, _, cx| ws.files_told(&session, noted, cx));
+        assert_eq!(told, serde_json::json!([
+            { "path": project.path("a.txt"), "change": "changed", "before": "old\n", "after": "new\n" },
+            { "path": project.path("huge.txt"), "change": "changed", "before": "small\n", "after": null },
+            { "path": checkout.path("b.txt"), "change": "changed", "before": "old\n", "after": "new\n" },
         ]));
     }
 

@@ -37,6 +37,15 @@ mod base64_bytes {
 }
 
 impl Before {
+    /// How long it is as it's kept, in bytes.
+    pub fn len(&self) -> usize {
+        match self {
+            Before::Missing => 0,
+            Before::Text(text) => text.len(),
+            Before::Bytes(bytes) => bytes.len(),
+        }
+    }
+
     /// Its text as the editor would show it; None when it didn't exist.
     pub fn text(&self) -> Option<String> {
         match self {
