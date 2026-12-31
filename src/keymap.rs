@@ -17,6 +17,7 @@ use crate::{
     diff_view::{AcceptProposal, RejectProposal},
     about::About,
     editor::*,
+    extension_map::{FitMap, ZoomMapIn, ZoomMapOut},
     picker::ActionEntry,
     push_dialog::ConfirmPush,
     terminal::{TerminalClear, TerminalCopy, TerminalCopyCommandOutput, TerminalFind, TerminalNextCommand, TerminalPaste, TerminalPreviousCommand},
@@ -122,6 +123,11 @@ fn common(mac: bool) -> Vec<KeyBinding> {
         bind("ctrl-shift-tab", RecentTabBack, None),
         bind("secondary-\\", SplitRight, None),
         bind("ctrl-space", ShowCompletions, e),
+        // An extension's map, over the font size (or folding).
+        bind("secondary-=", ZoomMapIn, Some("ExtensionMap")),
+        bind("secondary-+", ZoomMapIn, Some("ExtensionMap")),
+        bind("secondary--", ZoomMapOut, Some("ExtensionMap")),
+        bind("secondary-0", FitMap, Some("ExtensionMap")),
         // Dialogs and panels.
         bind("escape", Cancel, Some("PushDialog")),
         bind("escape", Cancel, Some("TrustDialog")),

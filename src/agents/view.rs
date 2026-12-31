@@ -1355,6 +1355,8 @@ impl SessionView {
                             .gap_2()
                             .px_2()
                             .py_1()
+                            // Inside the border's rounded corners: `overflow_hidden` cuts straight.
+                            .rounded_t(px(7.))
                             .bg(theme.elevated)
                             .text_size(px(12. * k))
                             .child(crate::ui::file_icon(path, px(14.), &theme))
@@ -2423,19 +2425,42 @@ mod tests {
             choices: vec![choice("one"), choice("two")],
             note: Some("Because.".into()),
             actions: vec![choice("later")],
+            corner: Some(choice("report")),
             ..Default::default()
         };
         session.update(cx, |s, cx| s.show_card("quiz".into(), "Quiz".into(), Some(card.clone()), cx).unwrap());
         cx.run_until_parked();
         let shown = cx.debug_bounds("agent-card").expect("the card shows");
-        for selector in ["card-choice-1", "card-action-0", "card-close"] {
+        for selector in ["card-choice-1", "card-action-0", "card-corner", "card-close"] {
             let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
             assert!(shown.contains(&at.center()), "{selector} is on the card");
             cx.simulate_mouse_move(at.center(), None, Modifiers::default());
             cx.simulate_click(at.center(), Modifiers::default());
             cx.run_until_parked();
         }
-        assert_eq!(*clicked.borrow(), [Some("two".to_string()), Some("later".to_string()), None]);
+        assert_eq!(*clicked.borrow(), [Some("two".to_string()), Some("later".to_string()), Some("report".to_string()), None]);
+
+        // In a narrow pane too, whatever its labels are.
+        let labels = Card { title: "Value and reference types".into(), detail: Some("a new topic".into()), ..card.clone() };
+        session.update(cx, |s, cx| s.show_card("quiz".into(), "A long extension name".into(), Some(labels), cx).unwrap());
+        cx.simulate_resize(gpui::size(px(260.), px(800.)));
+        cx.run_until_parked();
+        let (shown, close) = (cx.debug_bounds("agent-card").unwrap(), cx.debug_bounds("card-close").unwrap());
+        assert!(shown.left() < close.left() && close.right() < shown.right(), "{close:?} isn't on {shown:?}");
+        let corner = cx.debug_bounds("card-corner").unwrap();
+        assert!(corner.size.width >= px(24.) && shown.left() < corner.left() && corner.right() <= close.left(), "{corner:?} isn't beside {close:?}");
+        cx.simulate_mouse_move(close.center(), None, Modifiers::default());
+        cx.simulate_click(close.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(clicked.borrow().len(), 5);
+        // Nor does a long note push the question out.
+        let told = Card { text: "Which of these is a value type in C#, and why?".into(), code: vec![], note: Some("Because it is so. ".repeat(60)), ..card.clone() };
+        session.update(cx, |s, cx| s.show_card("quiz".into(), "Quiz".into(), Some(told), cx).unwrap());
+        cx.run_until_parked();
+        let (shown, text) = (cx.debug_bounds("agent-card").unwrap(), cx.debug_bounds("card-text").unwrap());
+        assert!(text.size.height >= px(40.) && text.bottom() < shown.bottom(), "{text:?}");
+        let last = cx.debug_bounds("card-action-0").unwrap();
+        assert!(last.bottom() < shown.bottom(), "and the buttons stay on it");
 
         // However long the code, the choices are in sight without scrolling.
         let long = Card { code: vec![(LineChange::Added, "await a();".into()); 50], note: None, ..card };

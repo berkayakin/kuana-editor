@@ -9,7 +9,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -18,7 +18,7 @@ use crate::{
     extensions::ui_host::Tone,
     markdown_preview::{self, Block, Draw},
     theme::Theme,
-    ui::{HoverFill as _, icon_button, icon_el, tooltip_view},
+    ui::{HoverFill as _, icon_button, icon_el, one_line, tooltip_view},
 };
 
 /// The most lines of code and choices a card shows; the rest is left out.
@@ -66,6 +66,8 @@ pub struct Card {
     pub note: Option<String>,
     /// Small buttons in a row at the end.
     pub actions: Vec<Choice>,
+    /// A small button beside the close button.
+    pub corner: Option<Choice>,
 }
 
 impl Card {
@@ -85,7 +87,7 @@ impl Card {
             return Err(format!("a card has at most {MAX_ACTIONS} actions"));
         }
         let mut ids = HashSet::new();
-        if let Some(twice) = self.choices.iter().chain(&self.actions).find(|c| !ids.insert(&c.id)) {
+        if let Some(twice) = self.choices.iter().chain(&self.actions).chain(&self.corner).find(|c| !ids.insert(&c.id)) {
             return Err(format!("two of the card's choices have the id {}", twice.id));
         }
         self.code.truncate(MAX_LINES);
@@ -103,6 +105,24 @@ pub struct ShownCard {
     note: Vec<Block>,
 }
 
+/// Gives way before its neighbours when there isn't room for all.
+fn cut_first(mut el: Div) -> Div {
+    el.style().flex_shrink = Some(10_000.);
+    el
+}
+
+/// The color of a small button's label.
+fn label_color(tone: Tone, theme: &Theme) -> Hsla {
+    match tone {
+        Tone::Normal => theme.accent,
+        Tone::Muted => theme.text_muted,
+        Tone::Success => theme.success,
+        Tone::Warning => theme.warning,
+        Tone::Error => theme.error,
+    }
+    .into()
+}
+
 impl ShownCard {
     pub fn new(extension: String, from: SharedString, card: Card) -> Self {
         let text = markdown_preview::parse(&card.text, None);
@@ -116,8 +136,10 @@ impl ShownCard {
     pub fn render(&self, zoom: f32, scale: f32, window_height: f32, answer: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>, cx: &App) -> AnyElement {
         let theme = Theme::get(cx);
         let draw = Draw { zoom, on_code: None, copied: None, selection: None, pieces: Default::default(), wrap_code: true };
-        let (close, act) = (answer.clone(), answer.clone());
+        let (close, act, corner) = (answer.clone(), answer.clone(), answer.clone());
         let height = (window_height * MAX_PART).min(MAX_HEIGHT);
+        // However little room there is, a line of the text stays, or two of a longer one.
+        let lines = if self.card.code.is_empty() && self.card.text.chars().count() <= 30 { 1. } else { 2. };
         div()
             .debug_selector(|| "agent-card".into())
             .max_h(px(height))
@@ -138,11 +160,30 @@ impl ShownCard {
                     .gap_1p5()
                     .text_size(px(12.5 * scale))
                     .child(icon_el(Icon::Puzzle, px(14.), theme.accent.into()))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(self.card.title.clone()))
-                    .children(self.card.detail.clone().map(|d| div().text_color(theme.text_dim).child(d)))
+                    // In a narrow pane the labels are cut short, the title last,
+                    // so the close button stays on the card.
+                    .child(one_line(div().min_w_0()).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(self.card.title.clone()))
+                    .children(self.card.detail.clone().map(|d| cut_first(one_line(div().min_w_0())).text_color(theme.text_dim).child(d)))
                     .child(div().flex_1())
-                    .child(div().text_size(px(11. * scale)).text_color(theme.text_dim).child(self.from.clone()))
-                    .child(div().debug_selector(|| "card-close".into()).child(
+                    .child(cut_first(one_line(div().min_w_0())).text_size(px(11. * scale)).text_color(theme.text_dim).child(self.from.clone()))
+                    .children(self.card.corner.clone().map(|c| {
+                        let (id, label) = (c.id, SharedString::from(c.label));
+                        // Cut along with the title, once the dim labels are.
+                        one_line(div().min_w_0())
+                            .id("agent-card-corner")
+                            .debug_selector(|| "card-corner".into())
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(11. * scale))
+                            .text_color(label_color(c.tone, theme))
+                            .child(label.clone())
+                            .hover_bg(theme.hover)
+                            .tooltip(move |_, cx| tooltip_view(label.clone(), cx))
+                            .on_click(move |_, window, cx| corner(Some(id.clone()), window, cx))
+                    }))
+                    .child(div().flex_shrink_0().debug_selector(|| "card-close".into()).child(
                         icon_button("agent-card-close", Icon::X, theme.text_dim.into(), cx)
                             .tooltip(|_, cx| tooltip_view("Close", cx))
                             .on_click(move |_, window, cx| close(None, window, cx)),
@@ -150,9 +191,10 @@ impl ShownCard {
             )
             .when(!self.text.is_empty() || !self.card.code.is_empty(), |el| {
                 el.child(
-                    div()
+                    cut_first(div())
                         .id("agent-card-text")
-                        .min_h_0()
+                        .debug_selector(|| "card-text".into())
+                        .min_h(px(22. * zoom * lines))
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
@@ -162,9 +204,15 @@ impl ShownCard {
                 )
             })
             .when(!self.card.choices.is_empty() || !self.note.is_empty(), |el| {
-                let answers = div().id("agent-card-answers").flex_shrink_0().max_h(px(height * MAX_ANSWERS)).overflow_y_scroll().flex().flex_col().gap_2();
+                let answers = div().id("agent-card-answers").min_h_0().max_h(px(height * MAX_ANSWERS)).overflow_y_scroll().flex().flex_col().gap_2();
                 el.child(answers.child(div().flex_shrink_0().flex().flex_col().gap_1p5().children(self.card.choices.iter().enumerate().map(|(ix, choice)| {
                     let (id, answer) = (choice.id.clone(), answer.clone());
+                    // The right answer and a wrong one, told apart without color too.
+                    let mark = match choice.tone {
+                        Tone::Success => Some(Icon::Check),
+                        Tone::Error => Some(Icon::X),
+                        _ => None,
+                    };
                     let (color, fill) = match choice.tone {
                         Tone::Normal => (Hsla::from(theme.text), Hsla::from(theme.hover)),
                         Tone::Muted => (theme.text_dim.into(), theme.hover.into()),
@@ -181,8 +229,11 @@ impl ShownCard {
                         .cursor_pointer()
                         .text_size(px(12.5 * scale))
                         .text_color(color)
-                        .whitespace_normal()
-                        .child(choice.label.clone())
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .children(mark.map(|icon| icon_el(icon, px(14. * scale), color)))
+                        .child(div().flex_1().min_w_0().whitespace_normal().child(choice.label.clone()))
                         .hover_fill(fill, theme.active)
                         .on_click(move |_, window, cx| answer(Some(id.clone()), window, cx))
                 })))
@@ -195,13 +246,6 @@ impl ShownCard {
     fn render_actions(&self, scale: f32, answer: Rc<dyn Fn(Option<String>, &mut Window, &mut App)>, theme: &Theme) -> AnyElement {
         let actions = self.card.actions.iter().enumerate().map(|(ix, action)| {
             let (id, answer) = (action.id.clone(), answer.clone());
-            let color = match action.tone {
-                Tone::Normal => theme.accent,
-                Tone::Muted => theme.text_muted,
-                Tone::Success => theme.success,
-                Tone::Warning => theme.warning,
-                Tone::Error => theme.error,
-            };
             div()
                 .id(("agent-card-action", ix))
                 .debug_selector(move || format!("card-action-{ix}"))
@@ -210,7 +254,7 @@ impl ShownCard {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .text_size(px(12. * scale))
-                .text_color(color)
+                .text_color(label_color(action.tone, theme))
                 .child(action.label.clone())
                 .hover_bg(theme.hover)
                 .on_click(move |_, window, cx| answer(Some(id.clone()), window, cx))
@@ -257,6 +301,7 @@ mod tests {
         assert!(Card { note: Some("x".repeat(MAX_TEXT + 1)), ..card.clone() }.checked().is_err());
         assert!(Card { choices: vec![choice("a"), choice("a")], ..card.clone() }.checked().unwrap_err().contains("the id a"));
         assert!(Card { actions: vec![choice("b")], ..card.clone() }.checked().unwrap_err().contains("the id b"), "clicks are told apart by id");
+        assert!(Card { corner: Some(choice("a")), ..card.clone() }.checked().unwrap_err().contains("the id a"));
         let many = (0..=MAX_CHOICES).map(|i| choice(&i.to_string())).collect();
         assert!(Card { choices: many, ..card.clone() }.checked().is_err());
         let long = Card { code: vec![(LineChange::Added, "x".into()); MAX_LINES + 5], ..card };

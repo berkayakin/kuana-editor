@@ -168,6 +168,7 @@ impl From<wit2::Card> for Card {
             choices: card.choices.into_iter().map(choice).collect(),
             note: card.note,
             actions: card.actions.into_iter().map(choice).collect(),
+            corner: card.corner.map(choice),
         }
     }
 }

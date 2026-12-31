@@ -469,6 +469,10 @@ item has a ring of `total` parts with `done` of them filled in, in its tone's co
 Meters go across the top as bars; the one that's `selected` is outlined. Clicking an item or a meter runs its
 `command` with its `id` as the target.
 
+The tree is made as wide as the tab. The user can zoom it (Ctrl/⌘ with `+`, `-`, `0` or the wheel), drag the space
+between groups to move all of it, and drag a group to put it elsewhere. Kuana keeps where the user put the groups of
+each map, by its `id` and `title`; your code hears nothing of it.
+
 With `open`, the map gets a tab, or its tab comes forward; without it, only a map that's already open changes, so
 call it that way whenever your data does. A map is known by its `id`, so its title can change. It isn't kept when the project is reopened.
 A map has at most 8 meters, 100 groups and 1000 items.
@@ -479,12 +483,13 @@ A map has at most 8 meters, 100 groups and 1000 items.
 answer while the agent works. `session` is the one an `agent-…` event named, open in the same window. From top to
 bottom a card has a title (with a dim detail after it), Markdown text, lines of code (each unchanged, added or
 removed, under a title such as the file's name), choices, a Markdown note and small buttons in a row (`actions`, for
-what isn't an answer: "Later", "Next"). The choices and buttons stay in sight; a long text or code scrolls.
+what isn't an answer: "Later", "Next"). `corner` is one more small button, beside the close button ("Report"). The
+choices and buttons stay in sight; a long text or code scrolls.
 
 A click on a choice or button tells `on-event` `card-answered` with its id. The card stays until the code shows the
-next one, so an answer can be marked by showing the same card with `success` and `error` tones on its choices and a
-note that explains it. The close button takes the card away and tells `card-closed`; `show-card` with no card takes
-it away from code.
+next one, so an answer can be marked by showing the same card with `success` and `error` tones on its choices (Kuana
+adds a check mark and a cross) and a note that explains it. The close button takes the card away and tells
+`card-closed`; `show-card` with no card takes it away from code.
 
 A card carries the extension's name, never takes the keyboard and isn't saved with the session. A session shows one
 at a time: `show-card` fails while another extension's is there. The text and the note may be 16 KB each, with at most

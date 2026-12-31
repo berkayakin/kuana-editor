@@ -172,7 +172,8 @@ interface types {
         /// What `card-answered` says was clicked.
         id: string,
         label: string,
-        /// Its color: `success` and `error` for a right and a wrong answer.
+        /// Its color. `success` and `error`, for a right and a wrong answer,
+        /// also have a check mark and a cross.
         tone: tone,
     }
 
@@ -194,6 +195,9 @@ interface types {
         /// Small buttons in a row at the end (at most 6), such as "Later";
         /// `card-answered` tells of them as of the choices.
         actions: list<card-choice>,
+        /// A small button beside the card's close button, such as "Report";
+        /// `card-answered` tells of it as of the choices.
+        corner: option<card-choice>,
     }
 
     /// A bar across the top of a map: how far something is.

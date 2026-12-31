@@ -441,7 +441,7 @@ using it:
 Kuana reopens the last project folder when started without arguments, lists the last ten
 folders under Recent Projects (shared by all windows; hover a welcome-screen row to remove it), and remembers
 panel sizes, whether the sidebar, Problems panel, terminal and Git log are open (all but the sidebar start
-closed the first time; without a project the sidebar is always closed), which sidebar view (Files or Commit) shows, the font zoom, the diff layout and the window's size and
+closed the first time; without a project the sidebar is always closed), which sidebar view (Files or Commit) shows, the font zoom, the diff layout, where groups were dragged on extensions' maps and the window's size and
 position (on the same display while it's connected, full screen included). This lives in
 `state.json` next to `settings.json` in the config folder.
 

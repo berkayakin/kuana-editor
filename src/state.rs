@@ -182,6 +182,10 @@ pub struct SessionState {
     pub push_window_size: Option<(f32, f32)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub merge_window_size: Option<(f32, f32)>,
+    /// How far the user moved groups on extensions' maps, by map and group
+    /// (`extension_map.rs`).
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty", deserialize_with = "default_if_bad")]
+    pub map_groups: std::collections::HashMap<String, std::collections::HashMap<String, (f32, f32)>>,
     /// Keys this version doesn't know (a newer Kuana wrote them), kept so that
     /// saving here doesn't drop them.
     #[serde(flatten)]
