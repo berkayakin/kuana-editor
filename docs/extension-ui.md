@@ -431,7 +431,7 @@ events = ["file-saved", "editor-changed"]
 | `file-saved` | An explicit Save (not auto-save) | the file | yes |
 | `editor-changed` | The user moved to another file's tab and stayed 200 ms; also for the tab a window opens with | the file | yes |
 | `settings-changed` | The extension's own settings changed | | |
-| `agent-started` | A prompt goes to an agent; `data` is JSON | | |
+| `agent-started` | An agent begins to work on a prompt; `data` is JSON | | |
 | `agent-edited` | An agent's edit of a file is done; `data` is JSON | the file | yes |
 | `agent-finished` | An agent's turn ended; `data` is JSON | | |
 | `timer` | A timer is due (never listed); its name is in `data` | | |
@@ -449,17 +449,22 @@ runs. An error from `on-event` shows as a notification.
 
 The `agent-…` events follow [agent sessions](ai.md) of the window, whichever agent runs them. They need the
 `agent-sessions` permission, which the user is asked for before the first one. `data` always has `session` (the same
-for every event of one session) and `agent` (its name), and:
+for every event of one session) and `agent` (its name), and nothing more for `agent-started`. The others add:
 
 | Event | Also in `data` |
 | --- | --- |
-| `agent-started` | `prompt`: what the user asked |
 | `agent-edited` | `old` and `new`: the text before (null in a new file) and after the edit, as the agent reports them: some give the changed part, others (Kuana's own) the whole file |
-| `agent-finished` | `answer`: the agent's closing words. `files`: what the turn changed, each `{ "path", "change", "before", "after" }`, where `change` is `added`, `changed` or `removed` and the texts are the whole file |
+| `agent-finished` | `files`: what the turn changed, each `{ "path", "change", "before", "after" }`, where `change` is `added`, `changed` or `removed` and the texts are the whole file |
 
 `agent-edited` comes while the agent still works, one per edit, when the agent reports the edit's text. Only files in
 the project (or in the session's own worktree) are told. A text is null where there's no file, where it isn't text, or
 where the event would hold over 1 MB of text. The events only tell: an extension can't answer an agent or stop it.
+
+No event says what the user asks or what the agent answers. Nor does one tell of a file that usually holds passwords or
+keys, not even that it changed: `.env` and `.env.*`, keys and certificates (`.pem`, `.key`, `.pfx`, `.p12`, `id_rsa`…),
+`secrets.json` and other files named for secrets or credentials, `.npmrc` and the like, and what's in folders such as
+`.ssh` or `.aws`. This goes by names alone: a password in another file, such as `appsettings.json`, is told with its
+text.
 
 #### Maps
 
@@ -515,7 +520,7 @@ The code can only use what the manifest declares, and Kuana asks the user the fi
 | `network` | make HTTP requests (`http-request`) |
 | `workspace-files` | read the open project's files and open them (`read-project-file`, project paths in `open-file`, `editor`, file events) |
 | `workspace-write` | change the open project's files (`write-project-file`, `apply-edits` on a project file); 0.2 |
-| `agent-sessions` | see what the user asks agents, what they answer and the code they change (the `agent-…` events), and show cards in their sessions (`show-card`); 0.2 |
+| `agent-sessions` | see the code agents change (the `agent-…` events), and show cards in their sessions (`show-card`); 0.2 |
 
 An allowed permission is remembered; a refused one is asked again after Kuana restarts. Settings → Extensions lists an
 extension's permissions with a **Revoke** link. A call without its permission returns an error saying so.

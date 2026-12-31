@@ -9,6 +9,7 @@ use super::*;
 use crate::acp::RpcError;
 use crate::agents::{
     card::Card,
+    private,
     session::{Before, ContextItem, Session, SessionEvent},
     sidebar::AgentsViewEvent,
     store::{self, KUANA_AGENT},
@@ -636,6 +637,12 @@ impl Workspace {
         if matches!(event, SessionEvent::Finished) {
             self.drop_unchanged_files(session, cx);
         }
+        if let SessionEvent::WriteFile { path, .. } | SessionEvent::WillEdit { path, .. } = event
+            && private::is_private(path)
+        {
+            // It's noted by the name its links lead to.
+            session.update(cx, |s, _| s.keep_private(resolve_agent_path(path)));
+        }
         self.tell_extensions_of_agent(session, event, cx);
         match event {
             SessionEvent::NeedsYou | SessionEvent::Finished => {
@@ -659,7 +666,7 @@ impl Workspace {
                     self.toast_with_button(ToastKind::Info, message, None, Some(ToastButton::ShowAgents), cx);
                 }
             }
-            SessionEvent::TitleChanged | SessionEvent::Started { .. } | SessionEvent::Edited { .. } => {}
+            SessionEvent::TitleChanged | SessionEvent::Started | SessionEvent::Edited { .. } => {}
             SessionEvent::ReadFile { id, path, line, limit } => {
                 let result = self.agent_read(&resolve_agent_path(path), *line, *limit, cx);
                 session.update(cx, |s, _| s.answer(*id, result));
@@ -694,22 +701,27 @@ impl Workspace {
         }
     }
 
-    /// Tells the extensions listening what an agent does: `agent-started`
-    /// with the prompt, `agent-edited` with the text an edit replaced, and
-    /// `agent-finished` with the answer and each changed file before and
-    /// after. Files are read only when one listens, and only those of the
-    /// project (or the session's worktree) are told: not one outside them,
-    /// though the user let the agent write it.
+    /// Tells the extensions listening what an agent does: `agent-started`,
+    /// `agent-edited` with the text an edit replaced, and `agent-finished`
+    /// with each changed file before and after. Never what the user asked or
+    /// the agent answered. Files are read only when one listens.
     fn tell_extensions_of_agent(&mut self, session: &Entity<Session>, event: &SessionEvent, cx: &mut Context<Self>) {
         let name = match event {
-            SessionEvent::Started { .. } => "agent-started",
+            SessionEvent::Started => "agent-started",
             SessionEvent::Edited { .. } => "agent-edited",
             SessionEvent::Finished => "agent-finished",
             _ => return,
         };
-        if !Self::extensions_hear_agents(name) {
-            return;
+        if Self::extensions_hear_agents(name)
+            && let Some((about, data)) = self.agent_event_told(session, event, cx)
+        {
+            self.agent_extension_event(name, about, data.to_string(), cx);
         }
+    }
+
+    /// What extensions hear with an agent's event: the file it's about and
+    /// its `data`. None for an edit they don't hear of (`told_of`).
+    fn agent_event_told(&mut self, session: &Entity<Session>, event: &SessionEvent, cx: &mut Context<Self>) -> Option<(Option<PathBuf>, Value)> {
         let (id, agent) = {
             let s = session.read(cx);
             (s.id.clone(), s.agent_name.clone())
@@ -717,27 +729,35 @@ impl Workspace {
         let mut data = json!({ "session": id, "agent": agent });
         let mut about = None;
         match event {
-            SessionEvent::Started { prompt } => data["prompt"] = json!(prompt),
             SessionEvent::Edited { path, old, new } => {
+                // By the name the agent used too: it may be a link.
+                if private::is_private(path) {
+                    return None;
+                }
                 let path = resolve_agent_path(path);
-                if !self.in_project_or_worktree(session, &path, cx) {
-                    return;
+                if !self.told_of(session, &path, cx) {
+                    return None;
                 }
                 let mut room = MAX_AGENT_EVENT;
                 data["old"] = told_text(old.as_deref(), &mut room);
                 data["new"] = told_text(Some(new), &mut room);
                 about = Some(path);
             }
-            _ => {
-                let (answer, noted) = {
-                    let (answer, files) = session.read(cx).last_turn();
-                    (answer.to_string(), files)
-                };
-                data["answer"] = json!(answer);
+            SessionEvent::Finished => {
+                let noted = session.read(cx).last_turn();
                 data["files"] = self.files_told(session, noted, cx);
             }
+            _ => {}
         }
-        self.agent_extension_event(name, about, data.to_string(), cx);
+        Some((about, data))
+    }
+
+    /// Whether extensions hear of an agent's change to `path`: only in the
+    /// project (or the session's worktree), not outside them though the user
+    /// let the agent write it, and never of a file that usually holds
+    /// passwords or keys.
+    fn told_of(&self, session: &Entity<Session>, path: &Path, cx: &App) -> bool {
+        self.in_project_or_worktree(session, path, cx) && !session.read(cx).is_private(path)
     }
 
     /// Whether `path` is in the project, or in the session's own worktree.
@@ -750,7 +770,7 @@ impl Workspace {
         let mut room = MAX_AGENT_EVENT;
         let mut files = Vec::new();
         for (path, before) in noted {
-            if !self.in_project_or_worktree(session, &path, cx) {
+            if !self.told_of(session, &path, cx) {
                 continue;
             }
             // Its length says that it changed, and that it won't fit: no need to read it.
@@ -1762,6 +1782,41 @@ mod tests {
             { "path": project.path("huge.txt"), "change": "changed", "before": "small\n", "after": null },
             { "path": checkout.path("b.txt"), "change": "changed", "before": "old\n", "after": "new\n" },
         ]));
+    }
+
+    /// No event says what the user asked or the agent answered, and none tells
+    /// of a file that usually holds passwords or keys: not by its text, nor
+    /// by its name.
+    #[gpui::test]
+    fn extensions_hear_no_prompts_and_no_private_files(cx: &mut gpui::TestAppContext) {
+        use super::super::harness::{self, TempProject};
+        use super::{Before, Session, SessionEvent};
+        use crate::agents::{session::Launcher, transcript::Entry};
+        use gpui::AppContext as _;
+        let project = TempProject::new(&[("a.txt", "new\n"), (".env", "KEY=new\n"), ("Certs/Server.PEM", "new\n"), ("linked.txt", "KEY=new\n")]);
+        harness::init(cx);
+        let ws = harness::workspace(cx);
+        ws.open_project(cx, &project.dir);
+        let choose: crate::agents::kuana_agent::Chooser = std::sync::Arc::new(|| Err("no model".into()));
+        let session = cx.new(|_| Session::new("kuana".into(), "Kuana Agent".into(), project.dir.clone(), Launcher::Kuana(choose)));
+        let id = session.update(cx, |s, _| {
+            s.transcript.entries.push(Entry::Assistant { text: "my answer".into() });
+            // `.env.local`, a link to it.
+            s.keep_private(project.path("linked.txt"));
+            for name in ["a.txt", ".env", "Certs/Server.PEM", "linked.txt"] {
+                s.note_change(&project.path(name), Before::Bytes(b"old\n".as_slice().into()));
+            }
+            s.id.clone()
+        });
+        let mut told = |event: SessionEvent| ws.update(cx, |ws, _, cx| ws.agent_event_told(&session, &event, cx));
+        assert_eq!(told(SessionEvent::Started), Some((None, serde_json::json!({ "session": id, "agent": "Kuana Agent" }))));
+        let files = serde_json::json!([{ "path": project.path("a.txt"), "change": "changed", "before": "old\n", "after": "new\n" }]);
+        assert_eq!(told(SessionEvent::Finished), Some((None, serde_json::json!({ "session": id, "agent": "Kuana Agent", "files": files }))));
+        let mut edited = |name: &str| told(SessionEvent::Edited { path: project.path(name), old: None, new: "KEY=new\n".into() });
+        assert_eq!(edited("a.txt").unwrap().0, Some(project.path("a.txt")));
+        for name in [".env", ".ENV.local", "Certs/Server.PEM", "id_rsa", "secrets.json", "linked.txt"] {
+            assert_eq!(edited(name), None, "{name}");
+        }
     }
 
     /// An edit noticed after it landed: what the file was is worked out only

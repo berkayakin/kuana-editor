@@ -114,7 +114,7 @@ impl Permission {
             (Permission::Process, Some(programs)) => format!("run {} on this computer", and_list(programs)),
             (Permission::WorkspaceFiles, _) => "read the files of the open project".into(),
             (Permission::WorkspaceWrite, _) => "change the files of the open project".into(),
-            (Permission::AgentSessions, _) => "see what you ask agents, what they answer and the code they change, and show cards in their sessions".into(),
+            (Permission::AgentSessions, _) => "see the code agents change and show cards in their sessions".into(),
         }
     }
 

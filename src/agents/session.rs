@@ -183,8 +183,9 @@ impl ContextItem {
 pub enum SessionEvent {
     /// The agent asked for permission (the user should know if they're elsewhere).
     NeedsYou,
-    /// A prompt went to the agent: its text.
-    Started { prompt: String },
+    /// A prompt went to the agent. What it says stays in the session:
+    /// extensions hear this.
+    Started,
     /// A tool call that changed `path` is done: the text before (`old` None:
     /// a new file) and after, as its diff has them (the changed part, or the
     /// whole file, as Kuana's own agent gives it).
@@ -246,9 +247,12 @@ pub struct Session {
     /// transcript already holds.
     replaying: bool,
     turn: usize,
-    /// The turn that ended last and its answer. `Finished` is heard once a
-    /// queued prompt may have begun the next one.
-    ended: (usize, String),
+    /// The turn that ended last. `Finished` is heard once a queued prompt may
+    /// have begun the next one.
+    ended: usize,
+    /// Files the agent changed by a private name (`private.rs`) that links to
+    /// one that isn't, which is where the change is noted.
+    private: HashSet<PathBuf>,
     /// This turn's tool calls whose edits were told (`SessionEvent::Edited`).
     told_edits: HashSet<String>,
     /// A prompt sent before the agent was ready: made into content blocks
@@ -333,7 +337,8 @@ impl Session {
             replaying: false,
             // Turns go on from the saved transcript's (`turn_of` counts them).
             turn: user_messages,
-            ended: (0, String::new()),
+            ended: 0,
+            private: HashSet::new(),
             told_edits: HashSet::new(),
             pending_prompt: None,
             mcp_servers: Vec::new(),
@@ -833,14 +838,9 @@ impl Session {
         cx.notify();
     }
 
-    /// A turn begins: tells the prompt it answers, the last one sent.
     fn tell_started(&mut self, cx: &mut Context<Self>) {
         self.told_edits.clear();
-        let prompt = self.transcript.entries.iter().rev().find_map(|e| match e {
-            Entry::User { text, .. } => Some(text.clone()),
-            _ => None,
-        });
-        cx.emit(SessionEvent::Started { prompt: prompt.unwrap_or_default() });
+        cx.emit(SessionEvent::Started);
     }
 
     /// Whether the agent can go back in the conversation: Kuana's own (the
@@ -934,7 +934,7 @@ impl Session {
         }
         self.updated = history::now();
         self.save(cx);
-        self.ended = (self.turn, self.transcript.last_answer());
+        self.ended = self.turn;
         cx.emit(SessionEvent::Finished);
         if !self.queued.is_empty() && self.state == State::Idle {
             let (text, context) = self.queued.remove(0);
@@ -1057,11 +1057,20 @@ impl Session {
         self.checkpoints.of_turn(self.turn)
     }
 
-    /// The answer of the turn that ended last, and the files noted in it
-    /// with what they were before it.
-    pub fn last_turn(&self) -> (&str, Vec<(PathBuf, Before)>) {
-        let (turn, answer) = &self.ended;
-        (answer, self.checkpoints.of_turn(*turn))
+    /// The files noted in the turn that ended last, with what they were
+    /// before it.
+    pub fn last_turn(&self) -> Vec<(PathBuf, Before)> {
+        self.checkpoints.of_turn(self.ended)
+    }
+
+    /// The agent changes `path` by a private name.
+    pub fn keep_private(&mut self, path: PathBuf) {
+        self.private.insert(path);
+    }
+
+    /// Whether extensions mustn't hear of `path`.
+    pub fn is_private(&self, path: &Path) -> bool {
+        super::private::is_private(path) || self.private.contains(path)
     }
 
     /// `path` ended the turn as it began it (an edit refused): it didn't change.
@@ -1570,7 +1579,7 @@ mod tests {
         let tell = told.clone();
         cx.update(|cx| {
             cx.subscribe(&session, move |session, event: &SessionEvent, cx| match event {
-                SessionEvent::Started { prompt } => tell.borrow_mut().push(format!("started: {prompt}")),
+                SessionEvent::Started => tell.borrow_mut().push("started".into()),
                 SessionEvent::Edited { path, old, new } => {
                     let name = path.file_name().unwrap().to_string_lossy();
                     tell.borrow_mut().push(format!("edited {name}: {} -> {}", old.as_deref().unwrap_or("(new)").trim(), new.trim()));
@@ -1653,11 +1662,9 @@ mod tests {
         assert!(embedded.is_some_and(|t| !t.contains("file://")), "{first}");
         assert_eq!(needs_you.get(), 2, "the edit and the command asked");
         session.read_with(cx, |s, _| {
-            let (answer, files) = s.last_turn();
-            assert_eq!(answer, "Done.", "its closing words only");
-            assert_eq!(files.iter().map(|(_, before)| before.text()).collect::<Vec<_>>(), [Some("hello world\n".to_string())]);
+            assert_eq!(s.last_turn().iter().map(|(_, before)| before.text()).collect::<Vec<_>>(), [Some("hello world\n".to_string())]);
         });
-        assert_eq!(*told.borrow(), ["started: Say goodbye and check it", "edited a.txt: hello world -> goodbye world", "finished"]);
+        assert_eq!(*told.borrow(), ["started", "edited a.txt: hello world -> goodbye world", "finished"]);
         assert!(from_notification);
         let (finished, asked) = session.read_with(cx, |s, _| s.notification(false));
         assert_eq!((finished.title.as_ref(), finished.actions.len(), asked), ("Kuana Agent finished", 0, None));

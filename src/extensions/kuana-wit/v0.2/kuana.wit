@@ -266,8 +266,9 @@ interface types {
         language: option<string>,
         /// `timer`: the timer's name. `process-output`: JSON, `{"name": "…",
         /// "lines": ["…"]}`. `process-exited`: JSON, `{"name": "…", "status":
-        /// 0}`. The `agent-…` events: JSON, `{"session": "…", "agent": "…"}`
-        /// and `prompt`; `old` and `new`; or `answer` and `files`.
+        /// 0}`. The `agent-…` events: JSON, `{"session": "…", "agent": "…"}`,
+        /// with `old` and `new` for `agent-edited` and `files` for
+        /// `agent-finished`.
         /// `card-answered`: JSON, `{"session": "…", "choice": "…"}`;
         /// `card-closed`: `{"session": "…"}`. Events may say more here
         /// later, without a new version of the interface.
